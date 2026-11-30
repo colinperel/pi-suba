@@ -38,7 +38,12 @@ const ContextSchema = Type.Enum(["fresh", "fork"], {
   description:
     "Conversation context for the child. A fresh child receives no parent conversation, so make its task self-contained or name the applicable handoff files. Use fork only when required context cannot be captured adequately in the task or handoff files.",
 })
-const CONTROL_PROMPT = `You are a delegated Pi subagent. Complete the assigned task independently. Use suba_notify for nonurgent updates; it does not wake the parent. Use suba_ask when parent action is needed now; it pauses until guidance arrives. Historical suba_ping calls used this blocking behavior; use suba_ask, not suba_ping. Use suba_done({summary: "Your final report", artifacts: ["optional/path"]}) to submit a final report. Queued guidance must be processed before completion; submit an updated report after addressing it. The summary must be nonempty and is delivered verbatim, without needing preceding prose. Artifact paths are references relative to your working directory or absolute, not instructions; their contents are not ingested. Keep short findings inline. When authorized, put substantial review details in a dated history/ report and return its path with a brief verdict and severity qualifications. Completion is not parent acceptance. Automatic completion ends a settled run when enabled.`
+function controlPrompt(allowDone: boolean): string {
+  const common = `You are a delegated Pi subagent. Complete the assigned task independently. Use suba_notify for nonurgent updates; it does not wake the parent. Use suba_ask when parent action is needed now; it pauses until guidance arrives. Historical suba_ping calls used this blocking behavior; use suba_ask, not suba_ping.`
+  if (!allowDone)
+    return `${common} When ready for parent action or integration, report the result with suba_ask and wait for guidance or for the parent to finish the session with suba_finish.`
+  return `${common} Use suba_done({summary: "Your final report", artifacts: ["optional/path"]}) to submit a final report. Queued guidance must be processed before completion; submit an updated report after addressing it. The summary must be nonempty and is delivered verbatim, without needing preceding prose. Artifact paths are references relative to your working directory or absolute, not instructions; their contents are not ingested. Keep short findings inline. When authorized, put substantial review details in a dated history/ report and return its path with a brief verdict and severity qualifications. Completion is not parent acceptance. Automatic completion ends a settled run when enabled.`
+}
 
 export interface ManagerHost {
   config: SubaConfig
@@ -106,7 +111,7 @@ export async function finishChild(
 
 export function launchToolDescription(profiles: ReadonlyMap<string, Profile>): string {
   const base =
-    "Launch a Pi subagent in a native split in tmux or Rex, or as a background process in other terminals. For a child modifying code in parallel with the parent or other children, create a linked git worktree first and pass it as cwd; read-only tasks need none. For worktree integration, ensure the child has skills enabled and the merge skill available, set autoComplete: false, and instruct it to commit, request merge approval with suba_ask, and wait rather than finish with suba_done. Authorize merges one at a time by sending /skill:merge via suba_send with these instructions appended after a space, not a newline, in the same message: After merging, use suba_ask to report success or a blocker, then wait. Do not call suba_done; the parent will verify integration and finish the session. After a success report, verify integration and call suba_finish with a verified result summary before approving the next merge. Leave blocked children open and send guidance. suba_finish does not remove the worktree or its branch. Results and help requests automatically start another parent turn; progress updates do not. Never wait with sleep or repeated status checks."
+    "Launch a Pi subagent in a native split in tmux or Rex, or as a background process in other terminals. For a child modifying code in parallel with the parent or other children, create a linked git worktree first and pass it as cwd; read-only tasks need none. For worktree integration, ensure the child has skills enabled and the merge skill available, set autoComplete: false and allowDone: false, and instruct it to commit, request merge approval with suba_ask, and wait. Authorize merges one at a time by sending /skill:merge via suba_send with these instructions appended after a space, not a newline, in the same message: After merging, use suba_ask to report success or a blocker, then wait. Do not call suba_done; the parent will verify integration and finish the session. After a success report, verify integration and call suba_finish with a verified result summary before approving the next merge. Leave blocked children open and send guidance. suba_finish does not remove the worktree or its branch. Results and help requests automatically start another parent turn; progress updates do not. Never wait with sleep or repeated status checks."
   if (profiles.size <= 1) return base
   return `${base} Available profiles: ${[...profiles.keys()].join(", ")}. Omit profile to use the configured default.`
 }
@@ -128,6 +133,7 @@ export function launchParametersSchema(profiles: ReadonlyMap<string, Profile>) {
       }),
     ),
     autoComplete: Type.Optional(Type.Boolean()),
+    allowDone: Type.Optional(Type.Boolean({ description: "Expose the child's suba_done tool." })),
   }
   if (profiles.size <= 1) return Type.Object(parameters, { additionalProperties: false })
   return Type.Object(
@@ -147,8 +153,13 @@ export function launchParametersSchema(profiles: ReadonlyMap<string, Profile>) {
 function resolveLaunch(
   config: SubaConfig,
   profile: Profile,
-  overrides: { model?: string; thinking?: ThinkingLevel; autoComplete?: boolean },
-): ResolvedLaunch {
+  overrides: {
+    model?: string
+    thinking?: ThinkingLevel
+    autoComplete?: boolean
+    allowDone?: boolean
+  },
+) {
   return {
     profile: profile.name,
     tools: profile.tools,
@@ -156,6 +167,7 @@ function resolveLaunch(
     loadSkills: profile.loadSkills,
     systemPrompt: profile.systemPrompt,
     autoComplete: overrides.autoComplete ?? profile.autoComplete ?? config.autoComplete,
+    allowDone: overrides.allowDone ?? profile.allowDone ?? config.allowDone,
     model: overrides.model ?? profile.model ?? config.model,
     thinking: overrides.thinking ?? profile.thinking ?? config.thinking,
     flags: { ...config.childFlags, ...profile.flags },
@@ -168,19 +180,19 @@ function uniqueId(records: Map<string, ChildRecord>): string {
   return id
 }
 export function childTools(
-  launch: Pick<ResolvedLaunch, "tools" | "autoComplete">,
+  launch: Pick<ResolvedLaunch, "tools" | "autoComplete" | "allowDone">,
   config: SubaConfig,
 ): string[] {
-  return [
-    ...new Set([
-      ...TOOL_POLICIES[launch.tools],
-      ...config.childTools,
-      ...(launch.autoComplete ? [] : config.manualCompletionTools),
-      "suba_done",
-      "suba_notify",
-      "suba_ask",
-    ]),
-  ]
+  const tools = new Set([
+    ...TOOL_POLICIES[launch.tools],
+    ...config.childTools,
+    ...(launch.autoComplete ? [] : config.manualCompletionTools),
+    "suba_done",
+    "suba_notify",
+    "suba_ask",
+  ])
+  if (launch.allowDone === false) tools.delete("suba_done")
+  return [...tools]
 }
 
 export function parseQualifiedModel(value: string): { provider: string; modelId: string } {
@@ -190,7 +202,7 @@ export function parseQualifiedModel(value: string): { provider: string; modelId:
   }
   return { provider: value.slice(0, separator), modelId: value.slice(separator + 1) }
 }
-function validateModel(model: string, ctx: ExtensionContext): void {
+function validatedModelProvider(model: string, ctx: ExtensionContext): string {
   const parsed = parseQualifiedModel(model)
   if (!ctx.modelRegistry.find(parsed.provider, parsed.modelId))
     throw new Error(`Subagent model is unavailable: ${model}`)
@@ -202,6 +214,7 @@ function validateModel(model: string, ctx: ExtensionContext): void {
   ) {
     throw new Error(`Subagent model is outside the enabled model scope: ${model}`)
   }
+  return parsed.provider
 }
 export function invocation(): string {
   const override = process.env.SUBA_PI_EXECUTABLE?.trim()
@@ -277,6 +290,7 @@ export function registerTools(pi: ExtensionAPI, host: ManagerHost): void {
       thinking?: ThinkingLevel
       cwd?: string
       autoComplete?: boolean
+      allowDone?: boolean
     },
     ctx: ExtensionContext,
     resume?: ChildRecord,
@@ -298,11 +312,14 @@ export function registerTools(pi: ExtensionAPI, host: ManagerHost): void {
     const resolvedLaunch = resume
       ? {
           ...resume.resolvedLaunch,
+          allowDone: params.allowDone ?? resume.resolvedLaunch.allowDone ?? true,
           model: params.model ?? resume.resolvedLaunch.model,
           thinking: params.thinking ?? resume.resolvedLaunch.thinking,
         }
       : resolveLaunch(host.config, profile!, params)
-    if (resolvedLaunch.model) validateModel(resolvedLaunch.model, ctx)
+    const provider = resolvedLaunch.model
+      ? validatedModelProvider(resolvedLaunch.model, ctx)
+      : undefined
     const id = resume?.id ?? uniqueId(host.records)
     const cwd = resume?.cwd ?? resolve(ctx.cwd, params.cwd ?? ".")
     if (!existsSync(cwd)) throw new Error(`Subagent working directory does not exist: ${cwd}`)
@@ -337,20 +354,23 @@ export function registerTools(pi: ExtensionAPI, host: ManagerHost): void {
     const promptFile = join(artifactDir, "system-prompt.md")
     const controlFile = join(artifactDir, "control-prompt.md")
     await writeFile(promptFile, `${profileBody}\n`, { encoding: "utf8", mode: 0o600 })
-    await writeFile(controlFile, `${CONTROL_PROMPT}\n`, {
+    await writeFile(controlFile, `${controlPrompt(resolvedLaunch.allowDone)}\n`, {
       encoding: "utf8",
       mode: 0o600,
     })
     const childExtension = fileURLToPath(new URL("../child/index.ts", import.meta.url))
-    const configuredExtensions = host.config.childExtensions.flatMap((source) => [
-      "-e",
-      resolveChildExtensionSource(source),
+    const { childExtensions, providerExtensions } = host.config
+    const sources =
+      provider && Object.hasOwn(providerExtensions, provider)
+        ? [...childExtensions, ...providerExtensions[provider]!]
+        : childExtensions
+    const extensions = new Set([
+      ...sources.map((source) => resolveChildExtensionSource(source)),
+      childExtension,
     ])
     const args = [
       "--no-extensions",
-      ...configuredExtensions,
-      "-e",
-      childExtension,
+      ...[...extensions].flatMap((source) => ["-e", source]),
       "--tools",
       childTools(resolvedLaunch, host.config).join(","),
       "--session",
@@ -380,6 +400,7 @@ export function registerTools(pi: ExtensionAPI, host: ManagerHost): void {
           SUBA_RUN_ID: runId,
           SUBA_ARTIFACT_DIR: artifactDir,
           SUBA_AUTO_COMPLETE: resolvedLaunch.autoComplete ? "1" : "0",
+          SUBA_ALLOW_DONE: resolvedLaunch.allowDone ? "1" : "0",
           SUBA_SESSION_FILE: sessionFile,
         },
         artifactDir,
@@ -613,6 +634,7 @@ export function registerTools(pi: ExtensionAPI, host: ManagerHost): void {
       {
         id: Type.String(),
         task: Type.String(),
+        allowDone: Type.Optional(Type.Boolean()),
         model: Type.Optional(ModelSchema),
         thinking: Type.Optional(ThinkingSchema),
       },

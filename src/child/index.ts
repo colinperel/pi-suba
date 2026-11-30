@@ -152,41 +152,43 @@ export default function (pi: ExtensionAPI) {
     ctx.shutdown()
   }
 
-  pi.registerTool({
-    name: "suba_done",
-    label: "Suba Done",
-    description:
-      "Submit a final nonempty summary and optional artifact references without preceding prose. Completion waits for queued guidance; if guidance arrives, address it and submit an updated report. Artifacts are not read or executed; completion does not mean parent acceptance.",
-    parameters: Type.Object({
-      summary: Type.String({
-        minLength: 1,
-        pattern: "\\S",
-        description: "Final report delivered verbatim to the parent",
-      }),
-      artifacts: Type.Optional(
-        Type.Array(Type.String({ minLength: 1, pattern: "\\S" }), {
-          description:
-            "Artifact path references, relative to the child working directory or absolute. Contents are not ingested.",
+  if (process.env.SUBA_ALLOW_DONE !== "0") {
+    pi.registerTool({
+      name: "suba_done",
+      label: "Suba Done",
+      description:
+        "Submit a final nonempty summary and optional artifact references without preceding prose. Completion waits for queued guidance; if guidance arrives, address it and submit an updated report. Artifacts are not read or executed; completion does not mean parent acceptance.",
+      parameters: Type.Object({
+        summary: Type.String({
+          minLength: 1,
+          pattern: "\\S",
+          description: "Final report delivered verbatim to the parent",
         }),
-      ),
-    }),
-    async execute(_id, params) {
-      validateCompletionReport(params)
-      if (lifecycle !== "running")
-        throw new Error(`suba_done is unavailable while lifecycle is ${lifecycle}`)
-      pendingReport = params
-      return {
-        content: [
-          {
-            type: "text",
-            text: "Final report recorded for delivery once queued guidance has been processed.",
-          },
-        ],
-        details: params,
-        terminate: true,
-      }
-    },
-  })
+        artifacts: Type.Optional(
+          Type.Array(Type.String({ minLength: 1, pattern: "\\S" }), {
+            description:
+              "Artifact path references, relative to the child working directory or absolute. Contents are not ingested.",
+          }),
+        ),
+      }),
+      async execute(_id, params) {
+        validateCompletionReport(params)
+        if (lifecycle !== "running")
+          throw new Error(`suba_done is unavailable while lifecycle is ${lifecycle}`)
+        pendingReport = params
+        return {
+          content: [
+            {
+              type: "text",
+              text: "Final report recorded for delivery once queued guidance has been processed.",
+            },
+          ],
+          details: params,
+          terminate: true,
+        }
+      },
+    })
+  }
   pi.registerTool({
     name: "suba_notify",
     label: "Suba Notify",

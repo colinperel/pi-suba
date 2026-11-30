@@ -12,7 +12,9 @@ export interface SubaConfig {
   model?: string
   thinking?: ThinkingLevel
   autoComplete: boolean
+  allowDone: boolean
   childExtensions: string[]
+  providerExtensions: Record<string, string[]>
   childTools: string[]
   manualCompletionTools: string[]
   childFlags: ChildFlags
@@ -22,7 +24,9 @@ export interface SubaConfig {
 export const DEFAULT_CONFIG: SubaConfig = {
   defaultProfile: "default",
   autoComplete: true,
+  allowDone: true,
   childExtensions: [],
+  providerExtensions: {},
   childTools: [],
   manualCompletionTools: [],
   childFlags: {},
@@ -34,7 +38,9 @@ const ROOT_KEYS = new Set([
   "model",
   "thinking",
   "autoComplete",
+  "allowDone",
   "childExtensions",
+  "providerExtensions",
   "childTools",
   "manualCompletionTools",
   "childFlags",
@@ -67,14 +73,27 @@ function integer(value: unknown, label: string, minimum: number, maximum: number
 
 function stringArray(value: unknown, label: string): string[] {
   if (!Array.isArray(value)) throw new Error(`${label} must be an array`)
-  const result = value.map((item, index) => string(item, `${label}[${index}]`).trim())
+  return value.map((item, index) => string(item, `${label}[${index}]`).trim())
+}
+
+function uniqueStrings(value: unknown, label: string): string[] {
+  const result = stringArray(value, label)
   if (new Set(result).size !== result.length)
     throw new Error(`${label} must not contain duplicates`)
   return result
 }
 
+function providerExtensions(value: unknown): Record<string, string[]> {
+  return Object.fromEntries(
+    Object.entries(object(value, "providerExtensions")).map(([provider, sources]) => [
+      string(provider, "providerExtensions provider name"),
+      stringArray(sources, `providerExtensions.${provider}`),
+    ]),
+  )
+}
+
 function toolNames(value: unknown, label: string): string[] {
-  const result = stringArray(value, label)
+  const result = uniqueStrings(value, label)
   for (const [index, name] of result.entries())
     if (name.includes(",") || /\s/.test(name))
       throw new Error(`${label}[${index}] must be a single tool name`)
@@ -142,10 +161,16 @@ export function parseConfig(value: unknown): SubaConfig {
       input.autoComplete === undefined
         ? DEFAULT_CONFIG.autoComplete
         : boolean(input.autoComplete, "autoComplete"),
+    allowDone:
+      input.allowDone === undefined
+        ? DEFAULT_CONFIG.allowDone
+        : boolean(input.allowDone, "allowDone"),
+    providerExtensions:
+      input.providerExtensions === undefined ? {} : providerExtensions(input.providerExtensions),
     childExtensions:
       input.childExtensions === undefined
         ? [...DEFAULT_CONFIG.childExtensions]
-        : stringArray(input.childExtensions, "childExtensions"),
+        : uniqueStrings(input.childExtensions, "childExtensions"),
     childTools:
       input.childTools === undefined
         ? [...DEFAULT_CONFIG.childTools]

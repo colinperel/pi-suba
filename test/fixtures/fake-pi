@@ -58,6 +58,7 @@ const value = {
     childId: process.env.SUBA_CHILD_ID,
     artifactDir: process.env.SUBA_ARTIFACT_DIR,
     autoComplete: process.env.SUBA_AUTO_COMPLETE,
+    allowDone: process.env.SUBA_ALLOW_DONE,
   },
 };
 fs.writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });

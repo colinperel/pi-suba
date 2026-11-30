@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { promisify } from "node:util"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { validateToolArguments, type ToolCall } from "@earendil-works/pi-ai"
 import type {
   ExtensionAPI,
   ExtensionToolContext,
@@ -12,8 +13,8 @@ import { afterEach, expect, it, vi } from "vitest"
 import { registerTools, type ManagerHost } from "../src/parent/tools.ts"
 import { ChildWatcher } from "../src/parent/watcher.ts"
 import { restoreRegistry, type ChildRecord } from "../src/parent/registry.ts"
-import { DEFAULT_CONFIG } from "../src/shared/config.ts"
-import { BUILTIN_DEFAULT_PROFILE } from "../src/shared/profiles.ts"
+import { DEFAULT_CONFIG, parseConfig } from "../src/shared/config.ts"
+import { BUILTIN_DEFAULT_PROFILE, parseProfile } from "../src/shared/profiles.ts"
 import { closeTerminal } from "../src/shared/terminal.ts"
 import { shellQuote } from "../src/shared/control.ts"
 
@@ -67,10 +68,20 @@ async function runtime() {
   )
   const ctx = {
     cwd: root,
+    modelRegistry: { find: (provider: string, id: string) => ({ provider, id }) },
+    scopedModels: [],
     sessionManager: { getSessionId: () => "parent", getSessionFile: () => undefined },
   } as unknown as ExtensionToolContext
-  const execute = (name: string, params: Record<string, unknown>) =>
-    tools.get(name)!.execute("call", params, new AbortController().signal, undefined, ctx)
+  const execute = (name: string, params: ToolCall["arguments"]) => {
+    const tool = tools.get(name)!
+    const args = validateToolArguments(tool, {
+      type: "toolCall",
+      id: "call",
+      name,
+      arguments: params,
+    })
+    return tool.execute("call", args, new AbortController().signal, undefined, ctx)
+  }
   const cleanupChild = (child: ChildRecord) => {
     const target = child.target
     if (target?.kind !== "background") throw new Error("Expected a background target")
@@ -157,6 +168,79 @@ it("passes configured flags to child extensions, with profile values first", asy
   expect(await flags()).toEqual({ value: "  profile value  ", switch: null })
   await app.execute("suba_finish", { id: child.id, result: "Verified child flags" })
 }, 20000)
+
+it.each([
+  {
+    source: "profile",
+    profile: "model: antigravity/gemini-4-neon\nallow-done: false",
+    launchModel: "antigravity/gemini-4-neon",
+    resumedModel: "openai/gpt",
+  },
+  {
+    source: "override",
+    profile: "model: antigravity/gemini-4-neon\nallow-done: true",
+    launchModel: "anthropic/claude",
+    resumedModel: "antigravity/gemini-4-neon",
+  },
+])(
+  "selects provider extensions and completion controls on launch ($source) and resume",
+  async ({ source, profile, launchModel, resumedModel }) => {
+    const app = await runtime()
+    vi.stubEnv("SUBA_PI_EXECUTABLE", resolve("test/fixtures/fake-pi"))
+    app.host.config = parseConfig({
+      model: "openai/gpt",
+      childExtensions: ["./shared.ts"],
+      providerExtensions: {
+        antigravity: [join(app.root, "shared.ts"), "./antigravity.ts", "./antigravity.ts"],
+      },
+    })
+    app.host.profiles.set(
+      "default",
+      parseProfile(`---\nauto-complete: false\n${profile}\n---\n`, "default"),
+    )
+    const params: ToolCall["arguments"] = { name: "contract", task: "launch" }
+    if (source === "override") {
+      params.model = launchModel
+      params.allowDone = false
+    }
+    await app.execute("suba", params)
+    const child = [...app.host.records.values()][0]!
+    const checkLaunch = async (model: string, allowDone: boolean) => {
+      const latest = app.host.records.get(child.id)!
+      app.cleanupChild(latest)
+      await app.waitForState(latest, "completed")
+      await vi.waitFor(async () =>
+        expect((await readFile(join(child.artifactDir, "process-exit"), "utf8")).trim()).toBe("0"),
+      )
+      const { args, environment } = JSON.parse(
+        await readFile(join(child.artifactDir, "launch-arguments.json"), "utf8"),
+      ) as { args: string[]; environment: { allowDone: string } }
+      expect(args[args.indexOf("--model") + 1]).toBe(model)
+      expect(args.filter((_, i) => args[i - 1] === "-e")).toEqual([
+        join(app.root, "shared.ts"),
+        ...(model.startsWith("antigravity/") ? [join(app.root, "antigravity.ts")] : []),
+        resolve("src/child/index.ts"),
+      ])
+      expect(environment.allowDone).toBe(allowDone ? "1" : "0")
+      expect(args[args.indexOf("--tools") + 1]!.split(",").includes("suba_done")).toBe(allowDone)
+      const prompt = await readFile(join(child.artifactDir, "control-prompt.md"), "utf8")
+      expect(prompt.includes("suba_done")).toBe(allowDone)
+      if (!allowDone) expect(prompt).toMatch(/suba_ask and wait.*suba_finish/)
+    }
+    await checkLaunch(launchModel, false)
+    app.host.profiles.set("default", BUILTIN_DEFAULT_PROFILE)
+    await app.execute("suba_resume", { id: child.id, task: "continue" })
+    await checkLaunch(launchModel, false)
+    await app.execute("suba_resume", {
+      id: child.id,
+      task: "report",
+      model: resumedModel,
+      allowDone: true,
+    })
+    await checkLaunch(resumedModel, true)
+  },
+  20000,
+)
 
 it("passes a visible child's task after its flags as a message, even when it looks like one", async () => {
   const app = await runtime()

@@ -8,6 +8,8 @@ describe("configuration", () => {
       parseConfig({
         defaultProfile: "explore",
         thinking: "high",
+        allowDone: false,
+        providerExtensions: { antigravity: ["./provider.ts"] },
         childExtensions: ["../../code/pi-cc-tools-local"],
         childTools: ["process"],
         childFlags: { "service-tier": " fast ", plan: true, snake_case: "" },
@@ -17,6 +19,8 @@ describe("configuration", () => {
       childFlags: { "service-tier": " fast ", plan: true, snake_case: "" },
       defaultProfile: "explore",
       thinking: "high",
+      allowDone: false,
+      providerExtensions: { antigravity: ["./provider.ts"] },
       childExtensions: ["../../code/pi-cc-tools-local"],
       childTools: ["process"],
       activity: { pollMs: 200, maxRows: 3 },
@@ -47,7 +51,18 @@ describe("configuration", () => {
       ["-dash", "a"],
       ["", "b"],
     ]))
+  it.each([
+    null,
+    [],
+    { " ": [] },
+    { antigravity: "./provider.ts" },
+    { antigravity: [" "] },
+    { antigravity: [false] },
+  ])("rejects invalid provider extension mappings %j", (value) => {
+    expect(() => parseConfig({ providerExtensions: value })).toThrow(/providerExtensions/)
+  })
   it("rejects unsupported keys and bounds", () => {
+    expect(() => parseConfig({ allowDone: "false" })).toThrow("allowDone must be a boolean")
     expect(() => parseConfig({ surprise: true })).toThrow("unsupported key")
     expect(() => parseConfig({ activity: { pollMs: 10 } })).toThrow("between 100")
     expect(() => parseConfig({ childExtensions: ["same", "same"] })).toThrow("duplicates")

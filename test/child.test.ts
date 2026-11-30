@@ -16,7 +16,7 @@ import {
   type ExtensionToolContext,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import childExtension from "../src/child/index.ts"
 import { readActivity, readEvents } from "../src/shared/protocol.ts"
 import { createTestAgentSession, testModel as model } from "./fixtures/agent-session.ts"
@@ -36,6 +36,10 @@ const originalChildId = process.env.SUBA_CHILD_ID
 const originalArtifactDir = process.env.SUBA_ARTIFACT_DIR
 const originalAutoComplete = process.env.SUBA_AUTO_COMPLETE
 const temporaryDirectories: string[] = []
+
+beforeEach(() => {
+  vi.stubEnv("SUBA_ALLOW_DONE", undefined)
+})
 
 afterEach(async () => {
   vi.unstubAllEnvs()
@@ -99,6 +103,7 @@ describe.each(["0", "1"])("settled child outcomes (automatic=%s)", (automatic) =
     await emit("agent_start")
     return {
       emit,
+      tools,
       report: (summary: string) =>
         tools
           .get("suba_done")!
@@ -211,7 +216,14 @@ describe.each(["0", "1"])("settled child outcomes (automatic=%s)", (automatic) =
     }
   })
 
+  it("does not register explicit completion when disabled", async () => {
+    vi.stubEnv("SUBA_ALLOW_DONE", "0")
+    const child = await setup([normalStop])
+    expect([...child.tools.keys()]).toEqual(["suba_notify", "suba_ask"])
+  })
+
   it("delivers an explicit report even when overflow recovery fails", async () => {
+    vi.stubEnv("SUBA_ALLOW_DONE", "1")
     const child = await setup(hiddenQuotaError)
     await child.report("explicit report")
     await child.emit("session_compact_failed", overflowFailure)

@@ -3,7 +3,7 @@ import { once } from "node:events"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { readActivity, readEvents } from "../src/shared/protocol.ts"
 import {
   CommandInbox,
@@ -19,6 +19,9 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 const directories: string[] = []
 const runId = "0123456789abcdef"
 const stops: Array<() => Promise<unknown> | void> = []
+beforeEach(() => {
+  vi.stubEnv("SUBA_ALLOW_DONE", undefined)
+})
 afterEach(async () => {
   for (const stop of stops.splice(0)) await stop()
   vi.unstubAllEnvs()

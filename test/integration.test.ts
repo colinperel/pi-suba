@@ -42,6 +42,7 @@ describe.skipIf(!model)("real Pi integration", () => {
         `SUBA_CHILD_ID=realtest`,
         `SUBA_ARTIFACT_DIR=${quote(artifactDir)}`,
         `SUBA_AUTO_COMPLETE=${explicit ? "0" : "1"}`,
+        "SUBA_ALLOW_DONE=1",
         "pi",
         "--no-extensions",
         "-e",

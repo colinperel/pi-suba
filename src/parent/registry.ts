@@ -21,6 +21,8 @@ export interface ResolvedLaunch {
   loadSkills: boolean
   systemPrompt: "append" | "replace"
   autoComplete: boolean
+  /** Absent in older records, which always allowed explicit completion. */
+  allowDone?: boolean
   model?: string
   thinking?: ThinkingLevel
   /** Missing in records written before child flags existed. */

@@ -63,6 +63,12 @@ describe("child launch validation", () => {
       "suba_ask",
     ])
   })
+  it("removes suba_done even when configured as an extra tool", () => {
+    const config = parseConfig({ childTools: ["suba_done"], manualCompletionTools: ["process"] })
+    expect(
+      childTools({ tools: "read-only", autoComplete: false, allowDone: false }, config),
+    ).toEqual(["read", "bash", "process", "suba_notify", "suba_ask"])
+  })
   it("requires fully qualified model identifiers", () => {
     expect(parseQualifiedModel("openai-codex/gpt-5.6-sol")).toEqual({
       provider: "openai-codex",
@@ -83,7 +89,7 @@ describe("child launch validation", () => {
     expect(description).toContain("read-only tasks need none")
     expect(description).toContain("skills enabled and the merge skill available")
     expect(description).toContain("autoComplete: false")
-    expect(description).toContain("wait rather than finish with suba_done")
+    expect(description).toContain("allowDone: false")
     expect(description).toContain("one at a time by sending /skill:merge via suba_send")
     expect(description).toContain("instructions appended after a space, not a newline")
     expect(description).toContain("use suba_ask to report success or a blocker, then wait")

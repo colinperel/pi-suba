@@ -16,6 +16,7 @@ export interface Profile {
   loadSkills: boolean
   systemPrompt: "append" | "replace"
   autoComplete?: boolean
+  allowDone?: boolean
   flags: ChildFlags
   body: string
   source?: string
@@ -44,6 +45,7 @@ const KEYS = new Set([
   "load-skills",
   "system-prompt",
   "auto-complete",
+  "allow-done",
   "flags",
 ])
 
@@ -53,8 +55,8 @@ function scalarString(value: unknown, key: string): string | undefined {
     throw new Error(`${key} must be a non-empty string`)
   return value.trim()
 }
-function scalarBoolean(value: unknown, key: string, fallback: boolean): boolean {
-  if (value === undefined) return fallback
+function scalarBoolean(value: unknown, key: string): boolean | undefined {
+  if (value === undefined) return undefined
   if (typeof value !== "boolean") throw new Error(`${key} must be a boolean`)
   return value
 }
@@ -94,9 +96,6 @@ export function parseProfile(markdown: string, fallbackName: string, source?: st
   const systemPrompt = scalarString(data["system-prompt"], "system-prompt") ?? "append"
   if (systemPrompt !== "append" && systemPrompt !== "replace")
     throw new Error(`invalid system-prompt: ${systemPrompt}`)
-  const autoCompleteValue = data["auto-complete"]
-  if (autoCompleteValue !== undefined && typeof autoCompleteValue !== "boolean")
-    throw new Error("auto-complete must be a boolean")
   if (systemPrompt === "replace" && !body.trim())
     throw new Error("system-prompt replace requires a profile body")
   return {
@@ -105,10 +104,11 @@ export function parseProfile(markdown: string, fallbackName: string, source?: st
     model: scalarString(data.model, "model"),
     thinking,
     tools: normalizedTools,
-    loadContext: scalarBoolean(data["load-context"], "load-context", true),
-    loadSkills: scalarBoolean(data["load-skills"], "load-skills", true),
+    loadContext: scalarBoolean(data["load-context"], "load-context") ?? true,
+    loadSkills: scalarBoolean(data["load-skills"], "load-skills") ?? true,
     systemPrompt,
-    autoComplete: autoCompleteValue as boolean | undefined,
+    autoComplete: scalarBoolean(data["auto-complete"], "auto-complete"),
+    allowDone: scalarBoolean(data["allow-done"], "allow-done"),
     flags: profileFlags(data.flags),
     body,
     source,

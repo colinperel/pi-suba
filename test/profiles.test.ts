@@ -35,6 +35,11 @@ describe("profiles", () => {
       )
   })
   it("uses filename fallback", () => expect(parseProfile("Prompt", "review").name).toBe("review"))
+  it("rejects a non-boolean allow-done", () => {
+    expect(() => parseProfile('---\nallow-done: "false"\n---\n', "x")).toThrow(
+      "allow-done must be a boolean",
+    )
+  })
   it("rejects arbitrary tools and keys", () => {
     expect(() => parseProfile("---\ntools: read,write\n---\n", "x")).toThrow(
       "unsupported tools policy",

@@ -140,6 +140,7 @@ The `suba` tool accepts:
 | `thinking`     | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max` |
 | `cwd`          | Working directory, resolved relative to the parent directory |
 | `autoComplete` | Per-launch automatic completion override                     |
+| `allowDone`    | Whether the child can finish explicitly with `suba_done`      |
 
 Explicit models must exist in Pi's model registry and belong to the active model scope.
 
@@ -153,15 +154,15 @@ worktrees: make one with git, then pass it as `cwd`:
 git worktree add -b fix-parser .worktrees/fix-parser
 ```
 
-To keep a child available for merge approval, set `autoComplete: false` and ask
-it to request approval with `suba_ask` instead of finishing with `suba_done`:
+For parent-verified completion, disable both automatic completion and `suba_done`:
 
 ```json
 {
   "name": "fix parser",
-  "task": "Fix the parser, validate, and commit the result. Request merge approval with suba_ask, then wait. After merging, report success or a blocker with suba_ask and wait for the parent to finish the session. Do not call suba_done.",
+  "task": "Fix the parser, validate, and commit the result. Request merge approval with suba_ask, then wait. After merging, report success or a blocker with suba_ask and wait for the parent to finish the session.",
   "cwd": ".worktrees/fix-parser",
-  "autoComplete": false
+  "autoComplete": false,
+  "allowDone": false
 }
 ```
 
@@ -213,13 +214,13 @@ deleting files a child may be using; inspect the session before retrying.
 
 ## Child tools
 
-Every child receives three control tools in addition to its profile's tools:
+By default, each child receives three control tools in addition to its profile's tools:
 
 | Tool          | Purpose                                                               |
 | ------------- | --------------------------------------------------------------------- |
 | `suba_done`   | Submit a final summary and optional artifact paths                     |
 | `suba_notify` | Send an update and continue working without acknowledgement            |
-| `suba_ask`    | Ask for a decision or missing information only when blocked            |
+| `suba_ask`    | Pause for parent action, including integration or a decision            |
 
 Explicit completion needs no preceding assistant prose:
 
@@ -299,6 +300,7 @@ All files are optional. Configuration and profiles have built-in defaults. Witho
   "thinking": "medium",
   "autoComplete": true,
   "childExtensions": ["npm:some-pi-package"],
+  "providerExtensions": { "antigravity": ["./extensions/antigravity.ts"] },
   "childTools": ["some_tool"],
   "manualCompletionTools": ["process"],
   "childFlags": { "some-extension-flag": "value" },
@@ -315,14 +317,16 @@ All files are optional. Configuration and profiles have built-in defaults. Witho
 | `model`                 | Pi default            | Default child model                         |
 | `thinking`              | Pi default            | Default child thinking level                |
 | `autoComplete`          | `true`                | Finish a child when its agent settles       |
+| `allowDone`             | `true`                | Expose `suba_done`, independently of automatic completion |
 | `childExtensions`       | `[]`                  | Additional extensions loaded in every child |
+| `providerExtensions`    | `{}`                  | Extra extensions keyed by child model provider |
 | `childTools`            | `[]`                  | Additional tools enabled in every child     |
 | `manualCompletionTools` | `[]`                  | Extra tools when automatic completion is off |
 | `childFlags`            | `{}`                  | Extension flags passed to every child       |
 | `activity.pollMs`       | `500`                 | Parent watcher interval in milliseconds     |
 | `activity.maxRows`      | `8`                   | Maximum rows in the activity widget         |
 
-Model, thinking, and automatic completion settings resolve in this order:
+Model, thinking, and completion settings resolve in this order:
 
 1. Launch override
 2. Profile
@@ -332,7 +336,9 @@ Model, thinking, and automatic completion settings resolve in this order:
 Children start with automatic extension discovery disabled. `childExtensions` lists the packages or
 files loaded explicitly in every child. It accepts npm package sources, absolute paths, `~/` paths,
 and relative paths. Relative paths resolve from the active Pi agent directory, matching relative
-package sources in Pi settings.
+package sources in Pi settings. `providerExtensions` accepts the same sources: launch and resume
+append only the list matching the resolved `provider/model`, without loading a source twice. If no
+child model is specified, Pi chooses the model and only the unconditional extensions are loaded.
 
 Children also start with an explicit tool allowlist: the profile's tool policy plus the Suba tools.
 Pi hides any other tool, including tools registered by `childExtensions`. List those tool names in
@@ -441,6 +447,7 @@ Supported fields:
 | `load-skills`   | `true`         | Load Pi skills                       |
 | `system-prompt` | `append`       | Append or replace Pi's system prompt |
 | `auto-complete` | Global setting | Profile completion behavior          |
+| `allow-done`    | Global setting | Allow explicit completion with `suba_done` |
 | `flags`         | `childFlags`   | Extension flag overrides             |
 
 Two tool policies are available:
@@ -450,7 +457,7 @@ Two tool policies are available:
 | `default`   | `read`, `bash`, `edit`, `write` |
 | `read-only` | `read`, `bash`                  |
 
-Both policies also include `suba_done`, `suba_notify`, and `suba_ask`. `read-only` limits Pi's direct tool
+Both policies include `suba_notify` and `suba_ask`, plus `suba_done` when allowed. `read-only` limits Pi's direct tool
 selection, but `bash` can still modify the filesystem. It is not a security boundary.
 
 A built-in `default` profile is always available. It uses the default tool policy, loads context
@@ -508,7 +515,9 @@ control to read the full report and metadata.
 
 With automatic completion enabled, a child completes when its agent settles successfully. Set
 `autoComplete` or profile `auto-complete` to `false` to keep it interactive between turns until it
-calls `suba_done` or exits. A terminal provider error or failed overflow recovery ends the child
+calls `suba_done`, the parent calls `suba_finish`, or the child exits. Set `allowDone: false`
+(profile: `allow-done: false`) to remove `suba_done`; `suba_resume` retains this setting unless
+overridden. A terminal provider error or failed overflow recovery ends the child
 and reports the failure to the parent in either mode. User-aborted turns leave the child waiting.
 
 If a child closes without a result, it can be marked interrupted. Use `suba_resume` with its stable
