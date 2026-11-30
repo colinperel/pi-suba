@@ -362,7 +362,7 @@ export function registerTools(pi: ExtensionAPI, host: ManagerHost): void {
     const { childExtensions, providerExtensions } = host.config
     const sources =
       provider && Object.hasOwn(providerExtensions, provider)
-        ? [...childExtensions, ...providerExtensions[provider]!]
+        ? [...providerExtensions[provider]!, ...childExtensions]
         : childExtensions
     const extensions = new Set([
       ...sources.map((source) => resolveChildExtensionSource(source)),

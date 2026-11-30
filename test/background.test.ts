@@ -191,7 +191,7 @@ it.each([
       model: "openai/gpt",
       childExtensions: ["./shared.ts"],
       providerExtensions: {
-        antigravity: [join(app.root, "shared.ts"), "./antigravity.ts", "./antigravity.ts"],
+        antigravity: ["./antigravity.ts", join(app.root, "shared.ts"), "./antigravity.ts"],
       },
     })
     app.host.profiles.set(
@@ -217,8 +217,8 @@ it.each([
       ) as { args: string[]; environment: { allowDone: string } }
       expect(args[args.indexOf("--model") + 1]).toBe(model)
       expect(args.filter((_, i) => args[i - 1] === "-e")).toEqual([
-        join(app.root, "shared.ts"),
         ...(model.startsWith("antigravity/") ? [join(app.root, "antigravity.ts")] : []),
+        join(app.root, "shared.ts"),
         resolve("src/child/index.ts"),
       ])
       expect(environment.allowDone).toBe(allowDone ? "1" : "0")

@@ -319,7 +319,7 @@ All files are optional. Configuration and profiles have built-in defaults. Witho
 | `autoComplete`          | `true`                | Finish a child when its agent settles       |
 | `allowDone`             | `true`                | Expose `suba_done`, independently of automatic completion |
 | `childExtensions`       | `[]`                  | Additional extensions loaded in every child |
-| `providerExtensions`    | `{}`                  | Extra extensions keyed by child model provider |
+| `providerExtensions`    | `{}`                  | Extra extensions loaded before `childExtensions`, keyed by child model provider |
 | `childTools`            | `[]`                  | Additional tools enabled in every child     |
 | `manualCompletionTools` | `[]`                  | Extra tools when automatic completion is off |
 | `childFlags`            | `{}`                  | Extension flags passed to every child       |
@@ -337,8 +337,9 @@ Children start with automatic extension discovery disabled. `childExtensions` li
 files loaded explicitly in every child. It accepts npm package sources, absolute paths, `~/` paths,
 and relative paths. Relative paths resolve from the active Pi agent directory, matching relative
 package sources in Pi settings. `providerExtensions` accepts the same sources: launch and resume
-append only the list matching the resolved `provider/model`, without loading a source twice. If no
-child model is specified, Pi chooses the model and only the unconditional extensions are loaded.
+prepend only the list matching the resolved `provider/model` before `childExtensions`, without
+loading a source twice. If no child model is specified, Pi chooses the model and only the
+unconditional extensions are loaded.
 
 Children also start with an explicit tool allowlist: the profile's tool policy plus the Suba tools.
 Pi hides any other tool, including tools registered by `childExtensions`. List those tool names in
