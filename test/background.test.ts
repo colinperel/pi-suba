@@ -191,7 +191,12 @@ it.each([
       model: "openai/gpt",
       childExtensions: ["./shared.ts"],
       providerExtensions: {
-        antigravity: ["./antigravity.ts", join(app.root, "shared.ts"), "./antigravity.ts"],
+        antigravity: [
+          resolve("src/child/index.ts"),
+          "./antigravity.ts",
+          join(app.root, "shared.ts"),
+          "./antigravity.ts",
+        ],
       },
     })
     app.host.profiles.set(
