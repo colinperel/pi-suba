@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises"
 import { basename, join } from "node:path"
-import { type ChildFlags, parseChildFlags } from "./config.ts"
+import { type ChildFlags, loadConfig, parseChildFlags } from "./config.ts"
 import { subaDirectory } from "./paths.ts"
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent"
 import { THINKING_LEVELS, type ThinkingLevel } from "./protocol.ts"
@@ -116,14 +116,17 @@ export function parseProfile(markdown: string, fallbackName: string, source?: st
 }
 
 export async function loadProfiles(
-  dir = join(subaDirectory(), "profiles"),
+  dir?: string,
   options: { includeBuiltinDefault?: boolean } = {},
 ): Promise<Map<string, Profile>> {
-  const includeBuiltinDefault = options.includeBuiltinDefault ?? true
+  const resolvedDir = dir ?? join(subaDirectory(), "profiles")
+  const includeBuiltinDefault =
+    options.includeBuiltinDefault ??
+    (dir === undefined ? (await loadConfig()).defaultProfile === "default" : true)
   const profiles = new Map<string, Profile>()
   let names: string[]
   try {
-    names = await readdir(dir)
+    names = await readdir(resolvedDir)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       profiles.set("default", BUILTIN_DEFAULT_PROFILE)
@@ -136,7 +139,7 @@ export async function loadProfiles(
     profiles.set("default", BUILTIN_DEFAULT_PROFILE)
   }
   for (const name of markdown) {
-    const path = join(dir, name)
+    const path = join(resolvedDir, name)
     try {
       const profile = parseProfile(await readFile(path, "utf8"), basename(name, ".md"), path)
       const existing = profiles.get(profile.name)

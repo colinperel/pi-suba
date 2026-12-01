@@ -340,10 +340,10 @@ files loaded explicitly in every child. It accepts npm package sources, absolute
 and relative paths. Relative paths resolve from the active Pi agent directory, matching relative
 package sources in Pi settings. `providerExtensions` accepts the same sources: launch and resume
 prepend only the list matching the resolved `provider/model` before `childExtensions`, without
-loading a source twice. If no child model is specified, Pi chooses the model and only the
-unconditional extensions are loaded. `manualCompletionExtensions` accepts the same sources and loads
-them after `childExtensions` only when the resolved `autoComplete` is false, including when a launch
-overrides the profile (and on resume).
+loading a source twice. If no child model is specified, Pi chooses the model and `providerExtensions` are skipped.
+`manualCompletionExtensions` accepts the same sources and loads them after `childExtensions` only
+when the resolved `autoComplete` is false, including when a launch overrides the profile (and on
+resume).
 
 Children also start with an explicit tool allowlist: the profile's tool policy plus the Suba tools.
 Pi hides any other tool, including tools registered by `childExtensions`. List those tool names in

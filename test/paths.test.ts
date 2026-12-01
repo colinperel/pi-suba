@@ -47,7 +47,7 @@ describe("agent-scoped paths", () => {
       vi.stubEnv("PI_CODING_AGENT_DIR", agent)
       expect((await loadConfig()).defaultProfile).toBe(name)
       expect(await loadInstructions()).toBe(name)
-      expect([...(await loadProfiles()).keys()]).toEqual(["default", name])
+      expect([...(await loadProfiles()).keys()]).toEqual([name])
       expect(resolveChildExtensionSource("./extensions/helper.ts")).toBe(
         join(agent, "extensions", "helper.ts"),
       )
