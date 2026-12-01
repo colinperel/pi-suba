@@ -1,5 +1,8 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { parseProfile, TOOL_POLICIES } from "../src/shared/profiles.ts"
+import { loadProfiles, parseProfile, TOOL_POLICIES } from "../src/shared/profiles.ts"
 
 describe("profiles", () => {
   it("parses frontmatter and body", () => {
@@ -45,5 +48,38 @@ describe("profiles", () => {
       "unsupported tools policy",
     )
     expect(() => parseProfile("---\nunknown: yes\n---\n", "x")).toThrow("unsupported profile key")
+  })
+  it("omits the built-in default profile only when custom profiles exist and requested", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pi-suba-profiles-"))
+    try {
+      await mkdir(join(dir, "sub"))
+      expect([...(await loadProfiles(dir, { includeBuiltinDefault: false })).keys()]).toEqual([
+        "default",
+      ])
+      expect([
+        ...(await loadProfiles(join(dir, "missing"), { includeBuiltinDefault: false })).keys(),
+      ]).toEqual(["default"])
+      await writeFile(join(dir, "worker.md"), "Implement.\n")
+      await writeFile(join(dir, "explorer.md"), "Explore.\n")
+      expect([...(await loadProfiles(dir, { includeBuiltinDefault: false })).keys()]).toEqual([
+        "explorer",
+        "worker",
+      ])
+      expect([...(await loadProfiles(dir, { includeBuiltinDefault: true })).keys()]).toEqual([
+        "default",
+        "explorer",
+        "worker",
+      ])
+      await writeFile(join(dir, "default.md"), "Custom default.\n")
+      const withExplicit = await loadProfiles(dir, { includeBuiltinDefault: false })
+      expect([...withExplicit.keys()]).toEqual(["default", "explorer", "worker"])
+      expect(withExplicit.get("default")?.body).toBe("Custom default.\n")
+      await writeFile(join(dir, "dup.md"), "---\nname: default\n---\nDuplicate.\n")
+      await expect(loadProfiles(dir, { includeBuiltinDefault: false })).rejects.toThrow(
+        "duplicate profile name: default",
+      )
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

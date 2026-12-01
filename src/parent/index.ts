@@ -16,7 +16,9 @@ import { ActivityWidget, projectWidget } from "./widget.ts"
 export default async function (pi: ExtensionAPI) {
   let config: SubaConfig = await loadConfig()
   let instructions = await loadInstructions()
-  let profiles: Map<string, Profile> = await loadProfiles()
+  let profiles: Map<string, Profile> = await loadProfiles(undefined, {
+    includeBuiltinDefault: config.defaultProfile === "default",
+  })
   const records = new Map<string, ChildRecord>()
   let latestCtx: ExtensionContext | undefined
   let renderTimer: NodeJS.Timeout | undefined
@@ -148,11 +150,10 @@ export default async function (pi: ExtensionAPI) {
     ready = false
     watcher.stop()
     subscribeActivity()
-    const [nextConfig, nextInstructions, nextProfiles] = await Promise.all([
-      loadConfig(),
-      loadInstructions(),
-      loadProfiles(),
-    ])
+    const [nextConfig, nextInstructions] = await Promise.all([loadConfig(), loadInstructions()])
+    const nextProfiles = await loadProfiles(undefined, {
+      includeBuiltinDefault: nextConfig.defaultProfile === "default",
+    })
     if (generation !== sessionGeneration) return
     config = nextConfig
     instructions = nextInstructions

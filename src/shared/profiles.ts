@@ -117,20 +117,30 @@ export function parseProfile(markdown: string, fallbackName: string, source?: st
 
 export async function loadProfiles(
   dir = join(subaDirectory(), "profiles"),
+  options: { includeBuiltinDefault?: boolean } = {},
 ): Promise<Map<string, Profile>> {
-  const profiles = new Map<string, Profile>([["default", BUILTIN_DEFAULT_PROFILE]])
+  const includeBuiltinDefault = options.includeBuiltinDefault ?? true
+  const profiles = new Map<string, Profile>()
   let names: string[]
   try {
     names = await readdir(dir)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return profiles
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      profiles.set("default", BUILTIN_DEFAULT_PROFILE)
+      return profiles
+    }
     throw error
   }
-  for (const name of names.filter((item) => item.endsWith(".md")).sort()) {
+  const markdown = names.filter((item) => item.endsWith(".md")).sort()
+  if (includeBuiltinDefault || markdown.length === 0) {
+    profiles.set("default", BUILTIN_DEFAULT_PROFILE)
+  }
+  for (const name of markdown) {
     const path = join(dir, name)
     try {
       const profile = parseProfile(await readFile(path, "utf8"), basename(name, ".md"), path)
-      if (profiles.has(profile.name) && profile.name !== "default")
+      const existing = profiles.get(profile.name)
+      if (existing && existing !== BUILTIN_DEFAULT_PROFILE)
         throw new Error(`duplicate profile name: ${profile.name}`)
       profiles.set(profile.name, profile)
     } catch (error) {

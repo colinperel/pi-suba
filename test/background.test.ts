@@ -190,6 +190,7 @@ it.each([
     app.host.config = parseConfig({
       model: "openai/gpt",
       childExtensions: ["./shared.ts"],
+      manualCompletionExtensions: ["./processes.ts", "./shared.ts"],
       providerExtensions: {
         antigravity: [
           resolve("src/child/index.ts"),
@@ -224,6 +225,7 @@ it.each([
       expect(args.filter((_, i) => args[i - 1] === "-e")).toEqual([
         ...(model.startsWith("antigravity/") ? [join(app.root, "antigravity.ts")] : []),
         join(app.root, "shared.ts"),
+        join(app.root, "processes.ts"),
         resolve("src/child/index.ts"),
       ])
       expect(environment.allowDone).toBe(allowDone ? "1" : "0")
@@ -246,6 +248,43 @@ it.each([
   },
   20000,
 )
+
+it("omits manualCompletionExtensions when automatic completion is enabled", async () => {
+  const app = await runtime()
+  vi.stubEnv("SUBA_PI_EXECUTABLE", resolve("test/fixtures/fake-pi"))
+  app.host.config = parseConfig({
+    childExtensions: ["./shared.ts"],
+    manualCompletionExtensions: ["./processes.ts"],
+  })
+  app.host.profiles.set("default", parseProfile("---\nauto-complete: true\n---\n", "default"))
+  await app.execute("suba", { name: "auto", task: "inspect" })
+  const autoChild = [...app.host.records.values()][0]!
+  await app.waitForState(autoChild, "completed")
+  const autoLaunch = JSON.parse(
+    await readFile(join(autoChild.artifactDir, "launch-arguments.json"), "utf8"),
+  ) as { args: string[] }
+  expect(autoLaunch.args.filter((_, i) => autoLaunch.args[i - 1] === "-e")).toEqual([
+    join(app.root, "shared.ts"),
+    resolve("src/child/index.ts"),
+  ])
+
+  await app.execute("suba", {
+    name: "manual-override",
+    task: "inspect",
+    autoComplete: false,
+  })
+  const manualChild = [...app.host.records.values()].at(-1)!
+  app.cleanupChild(manualChild)
+  await app.waitForState(manualChild, "completed")
+  const manualLaunch = JSON.parse(
+    await readFile(join(manualChild.artifactDir, "launch-arguments.json"), "utf8"),
+  ) as { args: string[] }
+  expect(manualLaunch.args.filter((_, i) => manualLaunch.args[i - 1] === "-e")).toEqual([
+    join(app.root, "shared.ts"),
+    join(app.root, "processes.ts"),
+    resolve("src/child/index.ts"),
+  ])
+}, 20000)
 
 it("passes a visible child's task after its flags as a message, even when it looks like one", async () => {
   const app = await runtime()

@@ -14,6 +14,7 @@ export interface SubaConfig {
   autoComplete: boolean
   allowDone: boolean
   childExtensions: string[]
+  manualCompletionExtensions: string[]
   providerExtensions: Record<string, string[]>
   childTools: string[]
   manualCompletionTools: string[]
@@ -26,6 +27,7 @@ export const DEFAULT_CONFIG: SubaConfig = {
   autoComplete: true,
   allowDone: true,
   childExtensions: [],
+  manualCompletionExtensions: [],
   providerExtensions: {},
   childTools: [],
   manualCompletionTools: [],
@@ -40,6 +42,7 @@ const ROOT_KEYS = new Set([
   "autoComplete",
   "allowDone",
   "childExtensions",
+  "manualCompletionExtensions",
   "providerExtensions",
   "childTools",
   "manualCompletionTools",
@@ -171,6 +174,10 @@ export function parseConfig(value: unknown): SubaConfig {
       input.childExtensions === undefined
         ? [...DEFAULT_CONFIG.childExtensions]
         : uniqueStrings(input.childExtensions, "childExtensions"),
+    manualCompletionExtensions:
+      input.manualCompletionExtensions === undefined
+        ? [...DEFAULT_CONFIG.manualCompletionExtensions]
+        : uniqueStrings(input.manualCompletionExtensions, "manualCompletionExtensions"),
     childTools:
       input.childTools === undefined
         ? [...DEFAULT_CONFIG.childTools]

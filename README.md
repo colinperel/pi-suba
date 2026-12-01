@@ -300,6 +300,7 @@ All files are optional. Configuration and profiles have built-in defaults. Witho
   "thinking": "medium",
   "autoComplete": true,
   "childExtensions": ["npm:some-pi-package"],
+  "manualCompletionExtensions": ["npm:some-process-package"],
   "providerExtensions": { "antigravity": ["./extensions/antigravity.ts"] },
   "childTools": ["some_tool"],
   "manualCompletionTools": ["process"],
@@ -318,8 +319,9 @@ All files are optional. Configuration and profiles have built-in defaults. Witho
 | `thinking`              | Pi default            | Default child thinking level                |
 | `autoComplete`          | `true`                | Finish a child when its agent settles       |
 | `allowDone`             | `true`                | Expose `suba_done`, independently of automatic completion |
-| `childExtensions`       | `[]`                  | Additional extensions loaded in every child |
-| `providerExtensions`    | `{}`                  | Extra extensions loaded before `childExtensions`, keyed by child model provider |
+| `childExtensions`            | `[]`                  | Additional extensions loaded in every child |
+| `manualCompletionExtensions` | `[]`                  | Extra extensions when automatic completion is off |
+| `providerExtensions`         | `{}`                  | Extra extensions loaded before `childExtensions`, keyed by child model provider |
 | `childTools`            | `[]`                  | Additional tools enabled in every child     |
 | `manualCompletionTools` | `[]`                  | Extra tools when automatic completion is off |
 | `childFlags`            | `{}`                  | Extension flags passed to every child       |
@@ -339,7 +341,9 @@ and relative paths. Relative paths resolve from the active Pi agent directory, m
 package sources in Pi settings. `providerExtensions` accepts the same sources: launch and resume
 prepend only the list matching the resolved `provider/model` before `childExtensions`, without
 loading a source twice. If no child model is specified, Pi chooses the model and only the
-unconditional extensions are loaded.
+unconditional extensions are loaded. `manualCompletionExtensions` accepts the same sources and loads
+them after `childExtensions` only when the resolved `autoComplete` is false, including when a launch
+overrides the profile (and on resume).
 
 Children also start with an explicit tool allowlist: the profile's tool policy plus the Suba tools.
 Pi hides any other tool, including tools registered by `childExtensions`. List those tool names in
@@ -461,8 +465,10 @@ Two tool policies are available:
 Both policies include `suba_notify` and `suba_ask`, plus `suba_done` when allowed. `read-only` limits Pi's direct tool
 selection, but `bash` can still modify the filesystem. It is not a security boundary.
 
-A built-in `default` profile is always available. It uses the default tool policy, loads context
-files and skills, and adds no profile prompt. Create `profiles/default.md` to customize it.
+A built-in `default` profile is available whenever no custom profiles exist or `defaultProfile` is
+`"default"`. It uses the default tool policy, loads context files and skills, and adds no profile
+prompt. Create `profiles/default.md` to customize or explicitly keep it alongside a custom
+`defaultProfile`.
 
 ## Terminal hosts
 

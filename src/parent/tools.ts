@@ -359,11 +359,14 @@ export function registerTools(pi: ExtensionAPI, host: ManagerHost): void {
       mode: 0o600,
     })
     const childExtension = fileURLToPath(new URL("../child/index.ts", import.meta.url))
-    const { childExtensions, providerExtensions } = host.config
-    const sources =
-      provider && Object.hasOwn(providerExtensions, provider)
-        ? [...providerExtensions[provider]!, ...childExtensions]
-        : childExtensions
+    const { childExtensions, manualCompletionExtensions, providerExtensions } = host.config
+    const sources = [
+      ...(provider && Object.hasOwn(providerExtensions, provider)
+        ? providerExtensions[provider]!
+        : []),
+      ...childExtensions,
+      ...(resolvedLaunch.autoComplete ? [] : manualCompletionExtensions),
+    ]
     const extensions = new Set(sources.map((source) => resolveChildExtensionSource(source)))
     extensions.delete(childExtension)
     extensions.add(childExtension)

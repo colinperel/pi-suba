@@ -11,6 +11,7 @@ describe("configuration", () => {
         allowDone: false,
         providerExtensions: { antigravity: ["./provider.ts"] },
         childExtensions: ["../../code/pi-cc-tools-local"],
+        manualCompletionExtensions: ["./processes.ts"],
         childTools: ["process"],
         childFlags: { "service-tier": " fast ", plan: true, snake_case: "" },
         activity: { pollMs: 200, maxRows: 3 },
@@ -22,6 +23,7 @@ describe("configuration", () => {
       allowDone: false,
       providerExtensions: { antigravity: ["./provider.ts"] },
       childExtensions: ["../../code/pi-cc-tools-local"],
+      manualCompletionExtensions: ["./processes.ts"],
       childTools: ["process"],
       activity: { pollMs: 200, maxRows: 3 },
     }))
@@ -66,6 +68,9 @@ describe("configuration", () => {
     expect(() => parseConfig({ surprise: true })).toThrow("unsupported key")
     expect(() => parseConfig({ activity: { pollMs: 10 } })).toThrow("between 100")
     expect(() => parseConfig({ childExtensions: ["same", "same"] })).toThrow("duplicates")
+    expect(() => parseConfig({ manualCompletionExtensions: ["same", "same"] })).toThrow(
+      "duplicates",
+    )
     expect(() => parseConfig({ childFlags: { "a=b": "x" } })).toThrow("invalid flag name")
     expect(() => parseConfig({ childFlags: { "a\u0000b": "x" } })).toThrow("invalid flag name")
     expect(() => parseConfig({ childFlags: { tier: "a\u0000b" } })).toThrow("process argument")

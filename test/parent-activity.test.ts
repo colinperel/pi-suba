@@ -762,4 +762,23 @@ describe("parent activity event bus", () => {
     expect((await parent.list())[0]?.state).toBe("running")
     expect(parent.sendMessage).not.toHaveBeenCalled()
   })
+
+  it("hides the built-in default profile from tool schema when defaultProfile is custom", async () => {
+    const subaDir = join(root, "suba")
+    await mkdir(join(subaDir, "profiles"), { recursive: true })
+    await writeFile(join(subaDir, "config.json"), JSON.stringify({ defaultProfile: "worker" }))
+    await writeFile(join(subaDir, "profiles", "worker.md"), "Implement.\n")
+    await writeFile(join(subaDir, "profiles", "explorer.md"), "Explore.\n")
+    const parent = await harness()
+    const subaTool = parent.tools.get("suba") as unknown as {
+      description: string
+      parameters: { properties: { profile?: { enum: string[] } } }
+    }
+    expect(subaTool.description).toContain("Available profiles: explorer, worker.")
+    expect(subaTool.parameters.properties.profile?.enum).toEqual(["explorer", "worker"])
+    await parent.emit("session_start")
+    await expect(
+      parent.execute("suba", { name: "bad", profile: "default", task: "work" }),
+    ).rejects.toThrow("Unknown subagent profile: default")
+  })
 })
