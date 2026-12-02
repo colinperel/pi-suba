@@ -335,6 +335,13 @@ Model, thinking, and completion settings resolve in this order:
 3. Global configuration
 4. Pi default, where applicable
 
+On launch and resume, a child with an assigned model starts on that model and cycles only through
+it with Ctrl+P. This avoids resolving the parent's model list against providers the child hasn't
+loaded. To use a different cycling list, set `childFlags.models` (or a profile's `flags.models`)
+to a comma-separated string of Pi model patterns available in the child. Set it to `false` to
+omit `--models` and inherit Pi's cycling settings. With no assigned model or explicit cycling
+list, Pi chooses both as usual. This does not change the parent's cycling list.
+
 Children start with automatic extension discovery disabled. `childExtensions` lists the packages or
 files loaded explicitly in every child. It accepts npm package sources, absolute paths, `~/` paths,
 and relative paths. Relative paths resolve from the active Pi agent directory, matching relative
@@ -351,7 +358,8 @@ Pi hides any other tool, including tools registered by `childExtensions`. List t
 `process`, list them in `manualCompletionTools` instead. These are added only when the resolved
 `autoComplete` is false, including when a launch overrides the profile.
 
-`childFlags` passes CLI flags registered by child extensions (`pi.registerFlag`). A string value
+Apart from the built-in `models` option above, `childFlags` passes CLI flags registered by child
+extensions (`pi.registerFlag`). A string value
 becomes `--name=value`; `true` passes a boolean flag and `false` omits it. A profile's `flags` map
 overrides individual entries, so a profile can change or omit a flag set for every child. String
 values pass through unchanged. A child fails to start with "Unknown option" when no loaded child

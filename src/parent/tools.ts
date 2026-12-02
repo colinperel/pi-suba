@@ -317,6 +317,9 @@ export function registerTools(pi: ExtensionAPI, host: ManagerHost): void {
           thinking: params.thinking ?? resume.resolvedLaunch.thinking,
         }
       : resolveLaunch(host.config, profile!, params)
+    const { models = resolvedLaunch.model, ...extensionFlags } = resolvedLaunch.flags ?? {}
+    if (models === true)
+      throw new Error("The models child flag requires a string, or false to omit")
     const provider = resolvedLaunch.model
       ? validatedModelProvider(resolvedLaunch.model, ctx)
       : undefined
@@ -383,8 +386,10 @@ export function registerTools(pi: ExtensionAPI, host: ManagerHost): void {
     if (!resolvedLaunch.loadContext) args.push("--no-context-files")
     if (!resolvedLaunch.loadSkills) args.push("--no-skills")
     if (resolvedLaunch.model) args.push("--model", resolvedLaunch.model)
+    // --models is a built-in Pi option: unlike extension flags it takes a separate argument.
+    if (typeof models === "string") args.push("--models", models)
     if (resolvedLaunch.thinking) args.push("--thinking", resolvedLaunch.thinking)
-    args.push(...childFlagArgs(resolvedLaunch.flags ?? {}))
+    args.push(...childFlagArgs(extensionFlags))
     if (resolvedLaunch.systemPrompt === "replace")
       args.push("--system-prompt", promptFile, "--append-system-prompt", controlFile)
     else args.push("--append-system-prompt", promptFile, "--append-system-prompt", controlFile)

@@ -177,6 +177,13 @@ it.each([
     resumedModel: "openai/gpt",
   },
   {
+    source: "profile with explicit scope",
+    profile: "model: antigravity/gemini-4-neon\nallow-done: false",
+    launchModel: "antigravity/gemini-4-neon",
+    resumedModel: "openai/gpt",
+    models: "openai/gpt,antigravity/gemini-4-neon",
+  },
+  {
     source: "override",
     profile: "model: antigravity/gemini-4-neon\nallow-done: true",
     launchModel: "anthropic/claude",
@@ -184,11 +191,12 @@ it.each([
   },
 ])(
   "selects provider extensions and completion controls on launch ($source) and resume",
-  async ({ source, profile, launchModel, resumedModel }) => {
+  async ({ source, profile, launchModel, resumedModel, models }) => {
     const app = await runtime()
     vi.stubEnv("SUBA_PI_EXECUTABLE", resolve("test/fixtures/fake-pi"))
     app.host.config = parseConfig({
       model: "openai/gpt",
+      childFlags: models ? { models } : {},
       childExtensions: ["./shared.ts"],
       manualCompletionExtensions: ["./processes.ts", "./shared.ts"],
       providerExtensions: {
@@ -222,6 +230,10 @@ it.each([
         await readFile(join(child.artifactDir, "launch-arguments.json"), "utf8"),
       ) as { args: string[]; environment: { allowDone: string } }
       expect(args[args.indexOf("--model") + 1]).toBe(model)
+      expect(args.filter((arg) => arg === "--models" || arg.startsWith("--models="))).toEqual([
+        "--models",
+      ])
+      expect(args[args.indexOf("--models") + 1]).toBe(models ?? model)
       expect(args.filter((_, i) => args[i - 1] === "-e")).toEqual([
         ...(model.startsWith("antigravity/") ? [join(app.root, "antigravity.ts")] : []),
         join(app.root, "shared.ts"),
@@ -263,11 +275,14 @@ it("omits manualCompletionExtensions when automatic completion is enabled", asyn
   const autoLaunch = JSON.parse(
     await readFile(join(autoChild.artifactDir, "launch-arguments.json"), "utf8"),
   ) as { args: string[] }
+  expect(autoLaunch.args).not.toContain("--models")
+  expect(autoLaunch.args).not.toContain("--model")
   expect(autoLaunch.args.filter((_, i) => autoLaunch.args[i - 1] === "-e")).toEqual([
     join(app.root, "shared.ts"),
     resolve("src/child/index.ts"),
   ])
 
+  app.host.config = { ...app.host.config, model: "openai/gpt", childFlags: { models: false } }
   await app.execute("suba", {
     name: "manual-override",
     task: "inspect",
@@ -279,6 +294,8 @@ it("omits manualCompletionExtensions when automatic completion is enabled", asyn
   const manualLaunch = JSON.parse(
     await readFile(join(manualChild.artifactDir, "launch-arguments.json"), "utf8"),
   ) as { args: string[] }
+  expect(manualLaunch.args).not.toContain("--models")
+  expect(manualLaunch.args[manualLaunch.args.indexOf("--model") + 1]).toBe("openai/gpt")
   expect(manualLaunch.args.filter((_, i) => manualLaunch.args[i - 1] === "-e")).toEqual([
     join(app.root, "shared.ts"),
     join(app.root, "processes.ts"),
@@ -307,7 +324,11 @@ it("passes a visible child's task after its flags as a message, even when it loo
   vi.stubEnv("TMUX", `${socket},0,0`)
   vi.stubEnv("TMUX_PANE", pane)
   vi.stubEnv("SUBA_PI_EXECUTABLE", resolve("test/fixtures/fake-pi"))
-  app.host.config = { ...app.host.config, childFlags: { "service-tier": "off" } }
+  app.host.config = {
+    ...app.host.config,
+    model: "openai/gpt",
+    childFlags: { "service-tier": "off" },
+  }
   await app.execute("suba", { name: "visible", task: "--service-tier=fast" })
   const child = [...app.host.records.values()].at(-1)!
   const launch = await vi.waitFor(
@@ -317,6 +338,7 @@ it("passes a visible child's task after its flags as a message, even when it loo
       },
     { timeout: 10000 },
   )
+  expect(launch.args.filter((_, i) => launch.args[i - 1] === "--models")).toEqual(["openai/gpt"])
   expect(launch.args).toContain("--service-tier=off")
   expect(launch.args.slice(-2)).toEqual(["--", "--service-tier=fast"])
 }, 20000)
