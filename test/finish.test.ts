@@ -6,6 +6,7 @@ import * as protocol from "../src/shared/protocol.ts"
 import { promisify } from "node:util"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { DEFAULT_CONFIG } from "../src/shared/config.ts"
+import { seedSession } from "../src/shared/sessions.ts"
 import { tmuxExec } from "../src/shared/tmux.ts"
 import { finishChild, type ManagerHost } from "../src/parent/tools.ts"
 import type { ChildRecord } from "../src/parent/registry.ts"
@@ -67,6 +68,7 @@ function fixture() {
     profiles: new Map(),
     records: new Map([[record.id, record]]),
     persist: vi.fn(),
+    recordUsage: vi.fn(),
     refreshWidget: vi.fn(),
     watch: vi.fn(),
   } satisfies ManagerHost
@@ -102,6 +104,94 @@ describe("parent completion", () => {
     expect(completed.activityError).toBeUndefined()
     expect(host.persist).toHaveBeenCalledWith(completed)
     expect(host.refreshWidget).toHaveBeenCalledOnce()
+  })
+
+  it("records child session usage once when finishing and advances usageAfterEntry", async () => {
+    const host = fixture()
+    const artifactDir = await mkdtemp(join(tmpdir(), "suba-finish-usage-"))
+    directories.push(artifactDir)
+    const sessionFile = join(artifactDir, "session.jsonl")
+    await seedSession(sessionFile, "/work", undefined, [
+      {
+        type: "message",
+        id: "m1",
+        message: {
+          role: "assistant",
+          provider: "openai",
+          model: "gpt-6.2-astra",
+          usage: {
+            input: 120,
+            output: 30,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 150,
+            cost: { input: 0.01, output: 0.02, cacheRead: 0, cacheWrite: 0, total: 0.03 },
+          },
+          content: [{ type: "text", text: "done" }],
+        },
+      },
+    ])
+    host.records.get("child")!.sessionFile = sessionFile
+    vi.mocked(tmuxExec).mockResolvedValue("")
+
+    const completed = await finishChild(host, "child", "Verified usage rollup")
+    expect(completed.usageAfterEntry).toBe(2)
+    expect(host.recordUsage).toHaveBeenCalledExactlyOnceWith(completed, [
+      {
+        provider: "openai",
+        model: "gpt-6.2-astra",
+        usage: {
+          input: 120,
+          output: 30,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 150,
+          cost: { input: 0.01, output: 0.02, cacheRead: 0, cacheWrite: 0, total: 0.03 },
+        },
+      },
+    ])
+
+    await finishChild(host, "child", "Verified usage rollup")
+    expect(host.recordUsage).toHaveBeenCalledTimes(1)
+  })
+
+  it("still finishes cleanly when host.recordUsage throws", async () => {
+    const host = fixture()
+    const artifactDir = await mkdtemp(join(tmpdir(), "suba-finish-usage-err-"))
+    directories.push(artifactDir)
+    const sessionFile = join(artifactDir, "session.jsonl")
+    await seedSession(sessionFile, "/work", undefined, [
+      {
+        type: "message",
+        id: "m1",
+        message: {
+          role: "assistant",
+          provider: "openai",
+          model: "gpt-6.2-astra",
+          usage: {
+            input: 10,
+            output: 5,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 15,
+            cost: { input: 0.001, output: 0.001, cacheRead: 0, cacheWrite: 0, total: 0.002 },
+          },
+          content: [{ type: "text", text: "done" }],
+        },
+      },
+    ])
+    host.records.get("child")!.sessionFile = sessionFile
+    vi.mocked(tmuxExec).mockResolvedValue("")
+    vi.mocked(host.recordUsage).mockImplementation(() => {
+      throw new Error("appendUsage failed")
+    })
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+
+    const completed = await finishChild(host, "child", "Verified despite usage error")
+    expect(completed.state).toBe("completed")
+    expect(host.persist).toHaveBeenCalledWith(completed)
+    expect(host.refreshWidget).toHaveBeenCalledOnce()
+    expect(stderrSpy).toHaveBeenCalled()
   })
 
   it("retries persistence without closing the pane twice", async () => {

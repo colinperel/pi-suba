@@ -44,6 +44,7 @@ export interface ChildRecord {
   lastEventSequence: number
   startedAt: number
   resultAfterEntry: number
+  usageAfterEntry?: number
   report?: CompletionReport
   result?: string
   error?: string
@@ -121,4 +122,11 @@ export function isLive(record: ChildRecord): boolean {
   return (
     record.state === "launching" || record.state === "running" || record.state === "awaiting-parent"
   )
+}
+
+export function fallbackModelSpec(record: ChildRecord): string | undefined {
+  if (record.activity?.provider && record.activity?.model) {
+    return `${record.activity.provider}/${record.activity.model}`
+  }
+  return record.resolvedLaunch.model
 }

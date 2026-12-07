@@ -429,4 +429,75 @@ describe("parent watcher", () => {
       }
     })
   })
+
+  it("extracts session usage and advances usageAfterEntry on terminal transitions", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "suba-watcher-usage-"))
+    try {
+      let record: ChildRecord = {
+        ...makeRecord(dir),
+        runId: "0123456789abcdef",
+        target: { kind: "tmux", id: "%9" },
+      }
+      await seedSession(record.sessionFile, "/tmp", undefined, [
+        {
+          type: "message",
+          id: "u1",
+          message: {
+            role: "assistant",
+            provider: "anthropic",
+            model: "claude-opus-5-5",
+            usage: {
+              input: 500,
+              output: 100,
+              cacheRead: 200,
+              cacheWrite: 50,
+              totalTokens: 850,
+              cost: { input: 0.05, output: 0.04, cacheRead: 0.01, cacheWrite: 0.02, total: 0.12 },
+            },
+            content: [{ type: "text", text: "finished" }],
+          },
+        },
+      ])
+      await writeEvent(dir, {
+        version: 1,
+        childId: record.id,
+        sequence: 1,
+        timestamp: 1,
+        type: "completed",
+      })
+      const captured: unknown[] = []
+      const watcher = new ChildWatcher(500, {
+        list: () => [record],
+        get: () => record,
+        update: (next, _notification, usage) => {
+          record = next
+          if (usage) captured.push(usage)
+        },
+        activity: (next) => {
+          record = next
+        },
+      })
+      await watcher.check(record.id)
+      expect(record.state).toBe("completed")
+      expect(record.usageAfterEntry).toBe(2)
+      expect(captured).toEqual([
+        [
+          {
+            provider: "anthropic",
+            model: "claude-opus-5-5",
+            usage: {
+              input: 500,
+              output: 100,
+              cacheRead: 200,
+              cacheWrite: 50,
+              totalTokens: 850,
+              cost: { input: 0.05, output: 0.04, cacheRead: 0.01, cacheWrite: 0.02, total: 0.12 },
+            },
+          },
+        ],
+      ])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })

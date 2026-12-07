@@ -12,7 +12,13 @@ import { childFlagArgs, resolveChildExtensionSource, type SubaConfig } from "../
 import type { Profile } from "../shared/profiles.ts"
 import { TOOL_POLICIES } from "../shared/profiles.ts"
 import { readActivity, THINKING_LEVELS, type ThinkingLevel } from "../shared/protocol.ts"
-import { countSessionEntries, forkEntries, seedSession } from "../shared/sessions.ts"
+import {
+  countSessionEntries,
+  extractSessionUsage,
+  forkEntries,
+  seedSession,
+  type SessionUsageRecord,
+} from "../shared/sessions.ts"
 import {
   checkTerminal,
   closeTerminal,
@@ -22,7 +28,7 @@ import {
 } from "../shared/terminal.ts"
 import { launchScriptPath, shellQuote, waitForReceipt, writeCommand } from "../shared/control.ts"
 import type { ChildRecord, RegistryState, ResolvedLaunch } from "./registry.ts"
-import { isLive, isResumable } from "./registry.ts"
+import { fallbackModelSpec, isLive, isResumable } from "./registry.ts"
 import { formatElapsed, shortModel } from "./widget.ts"
 
 const ThinkingSchema = Type.Enum(THINKING_LEVELS, {
@@ -50,6 +56,7 @@ export interface ManagerHost {
   profiles: Map<string, Profile>
   records: Map<string, ChildRecord>
   persist(record: ChildRecord): void
+  recordUsage?(record: ChildRecord, entries: readonly SessionUsageRecord[]): void
   refreshWidget(): void
   watch(id: string): Promise<void>
 }
@@ -101,12 +108,37 @@ export async function finishChild(
     host.records.set(id, previous)
     throw error
   }
+  const startEntry = previous.usageAfterEntry ?? previous.resultAfterEntry
+  let usageRecords: readonly SessionUsageRecord[] = []
+  let finalized = completed
   try {
-    host.persist(completed)
+    const extracted = await extractSessionUsage(
+      completed.sessionFile,
+      startEntry,
+      fallbackModelSpec(previous),
+    )
+    usageRecords = extracted.records
+    finalized = { ...completed, usageAfterEntry: extracted.nextEntry }
+    host.records.set(id, finalized)
+  } catch {
+    // Usage reporting is best-effort and must not block finishing the child.
+  }
+  try {
+    host.persist(finalized)
+    if (usageRecords.length) {
+      try {
+        host.recordUsage?.(finalized, usageRecords)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        process.stderr.write(
+          `pi-suba: failed to record usage for child ${finalized.id}: ${message}\n`,
+        )
+      }
+    }
   } finally {
     host.refreshWidget()
   }
-  return completed
+  return finalized
 }
 
 export function launchToolDescription(profiles: ReadonlyMap<string, Profile>): string {
@@ -462,6 +494,10 @@ export function registerTools(pi: ExtensionAPI, host: ManagerHost): void {
       lastEventSequence: resume?.lastEventSequence ?? 0,
       startedAt: Date.now(),
       resultAfterEntry,
+      usageAfterEntry:
+        resume?.usageAfterEntry !== undefined
+          ? Math.min(resume.usageAfterEntry, resultAfterEntry)
+          : resultAfterEntry,
       lastRequestContextTokens: resume?.lastRequestContextTokens,
     }
     host.records.set(id, record)

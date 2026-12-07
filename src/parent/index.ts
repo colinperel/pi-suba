@@ -6,6 +6,7 @@ import { loadProfiles, type Profile } from "../shared/profiles.ts"
 import { closeTerminal } from "../shared/terminal.ts"
 import { parentTeardownPath } from "../shared/control.ts"
 import { atomicWriteJson } from "../shared/protocol.ts"
+import type { SessionUsageRecord } from "../shared/sessions.ts"
 import { registerCommands } from "./commands.ts"
 import { registerTools, type ManagerHost } from "./tools.ts"
 import { isLive, restoreRegistry, type ChildRecord } from "./registry.ts"
@@ -65,6 +66,30 @@ export default async function (pi: ExtensionAPI) {
     )
     if (!renderTimer) renderTimer = setInterval(() => refreshWidget(), 1000)
   }
+  const usageNote = (record: ChildRecord): string =>
+    record.profile && record.profile !== record.name
+      ? `${record.name} (${record.profile})`
+      : record.name
+  const recordUsage = (record: ChildRecord, entries: readonly SessionUsageRecord[]) => {
+    if (typeof pi.appendUsage !== "function") return
+    const note = usageNote(record)
+    for (const entry of entries) {
+      try {
+        pi.appendUsage({
+          kind: "subagent",
+          provider: entry.provider,
+          model: entry.model,
+          usage: entry.usage,
+          note,
+        })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        process.stderr.write(
+          `pi-suba: failed to record usage for child ${record.id} (${entry.provider}/${entry.model}): ${message}\n`,
+        )
+      }
+    }
+  }
   const host = {
     config,
     profiles,
@@ -73,6 +98,7 @@ export default async function (pi: ExtensionAPI) {
       pi.appendEntry("suba-child", record)
       publishActivity()
     },
+    recordUsage,
     refreshWidget,
     watch: (id: string) => watcher.check(id),
   } satisfies ManagerHost
@@ -82,10 +108,12 @@ export default async function (pi: ExtensionAPI) {
     update: (
       record: ChildRecord,
       notify?: { type: "result" | "ask" | "notify"; content: string },
+      usage?: readonly SessionUsageRecord[],
     ) => {
       if (!isLive(records.get(record.id) ?? record)) return
       records.set(record.id, record)
       host.persist(record)
+      if (usage?.length && !isLive(record)) recordUsage(record, usage)
       refreshWidget()
       if (notify)
         pi.sendMessage(

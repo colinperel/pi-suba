@@ -6,7 +6,7 @@ import {
   readEvents,
   type ChildEvent,
 } from "../shared/protocol.ts"
-import { extractResult } from "../shared/sessions.ts"
+import { extractResult, extractSessionUsage, type SessionUsageRecord } from "../shared/sessions.ts"
 import {
   launchScriptPath,
   parentTeardownPath,
@@ -14,12 +14,16 @@ import {
   rpcFailurePath,
 } from "../shared/control.ts"
 import { closeTerminal, legacyPaneExists } from "../shared/terminal.ts"
-import type { ChildRecord } from "./registry.ts"
+import { fallbackModelSpec, type ChildRecord } from "./registry.ts"
 
 export interface WatcherCallbacks {
   list(): ChildRecord[]
   get(id: string): ChildRecord | undefined
-  update(record: ChildRecord, notify?: { type: "result" | "ask" | "notify"; content: string }): void
+  update(
+    record: ChildRecord,
+    notify?: { type: "result" | "ask" | "notify"; content: string },
+    usage?: readonly SessionUsageRecord[],
+  ): void
   activity(record: ChildRecord): void
 }
 
@@ -142,19 +146,27 @@ export class ChildWatcher {
         record.error = event.error
         const stored = this.callbacks.get(id)
         if (record.target?.kind === "background") await closeTerminal(record.target)
-        if (generation !== this.generation || this.callbacks.get(id) !== stored) return
-        this.callbacks.update(record, {
-          type: "result",
-          content: `Subagent ${record.name} (${id}) failed: ${event.error}`,
-        })
+        const isStillCurrent = () =>
+          generation === this.generation && this.callbacks.get(id) === stored
+        if (!isStillCurrent()) return
+        await this.finishUpdate(
+          record,
+          {
+            type: "result",
+            content: `Subagent ${record.name} (${id}) failed: ${event.error}`,
+          },
+          isStillCurrent,
+        )
         return
       } else if (event.type === "completed") {
         // The event revision is local until the result has been read.
         const stored = this.callbacks.get(id)
+        const isStillCurrent = () =>
+          generation === this.generation && this.callbacks.get(id) === stored
         const result = event.report
           ? { text: event.report.summary, error: undefined, lastRequestContextTokens: undefined }
           : await extractResult(record.sessionFile, record.resultAfterEntry)
-        if (generation !== this.generation || this.callbacks.get(id) !== stored) return
+        if (!isStillCurrent()) return
         record.state = result.error ? "failed" : "completed"
         record.error = result.error
         record.result = result.text
@@ -165,8 +177,8 @@ export class ChildWatcher {
           ? `Subagent ${record.name} (${id}) failed: ${result.error}`
           : `Subagent ${record.name} (${id}) completed:\n\n${event.report ? completionReportText(event.report) : (result.text ?? "(no assistant text)")}`
         if (record.target?.kind === "background") await closeTerminal(record.target)
-        if (generation !== this.generation || this.callbacks.get(id) !== stored) return
-        this.callbacks.update(record, { type: "result", content })
+        if (!isStillCurrent()) return
+        await this.finishUpdate(record, { type: "result", content }, isStillCurrent)
         return
       }
     }
@@ -185,12 +197,13 @@ export class ChildWatcher {
         if (typeof failure?.error !== "string") throw new Error("Invalid background RPC failure")
         await closeTerminal(record.target)
         if (!current()) return
-        this.callbacks.update(
+        await this.finishUpdate(
           { ...record, revision: record.revision + 1, state: "failed", error: failure.error },
           {
             type: "result",
             content: `Subagent ${record.name} (${id}) failed: ${failure.error}`,
           },
+          current,
         )
         return
       } catch (error) {
@@ -226,7 +239,7 @@ export class ChildWatcher {
         record.target?.kind === "background" &&
         (parentTeardown || (exitCode === 0 && !result.error))
       ) {
-        this.callbacks.update(
+        await this.finishUpdate(
           {
             ...record,
             revision: record.revision + 1,
@@ -237,6 +250,7 @@ export class ChildWatcher {
             type: "result",
             content: `Subagent ${record.name} (${id}) was interrupted because its process exited with status ${exitCode} before completion.`,
           },
+          current,
         )
         return
       }
@@ -250,12 +264,16 @@ export class ChildWatcher {
           result.lastRequestContextTokens ?? record.lastRequestContextTokens,
         error: result.error ?? (exitCode ? `Pi exited with status ${exitCode}` : undefined),
       }
-      this.callbacks.update(next, {
-        type: "result",
-        content: failed
-          ? `Subagent ${record.name} (${id}) failed: ${next.error}`
-          : `Subagent ${record.name} (${id}) completed:\n\n${next.result ?? "(no assistant text)"}`,
-      })
+      await this.finishUpdate(
+        next,
+        {
+          type: "result",
+          content: failed
+            ? `Subagent ${record.name} (${id}) failed: ${next.error}`
+            : `Subagent ${record.name} (${id}) completed:\n\n${next.result ?? "(no assistant text)"}`,
+        },
+        current,
+      )
       return
     }
     let alive: boolean | undefined
@@ -301,13 +319,41 @@ export class ChildWatcher {
         state: "interrupted" as const,
         error: "child process exited before completion",
       }
-      this.callbacks.update(next, {
-        type: "result",
-        content: `Subagent ${record.name} (${id}) was interrupted because its process exited before completion.`,
-      })
+      await this.finishUpdate(
+        next,
+        {
+          type: "result",
+          content: `Subagent ${record.name} (${id}) was interrupted because its process exited before completion.`,
+        },
+        current,
+      )
       return
     }
     this.warnIfNotStarted(record)
+  }
+  private async finishUpdate(
+    record: ChildRecord,
+    notify: { type: "result" | "ask" | "notify"; content: string },
+    isCurrent: () => boolean,
+  ): Promise<void> {
+    const startEntry = record.usageAfterEntry ?? record.resultAfterEntry
+    let usageRecords: readonly SessionUsageRecord[] = []
+    let nextEntry = startEntry
+    try {
+      const extracted = await extractSessionUsage(
+        record.sessionFile,
+        startEntry,
+        fallbackModelSpec(record),
+      )
+      usageRecords = extracted.records
+      nextEntry = extracted.nextEntry
+    } catch {
+      // Usage reporting is best-effort and must not block terminal state delivery.
+    }
+    if (!isCurrent()) return
+    const next =
+      nextEntry !== record.usageAfterEntry ? { ...record, usageAfterEntry: nextEntry } : record
+    this.callbacks.update(next, notify, usageRecords)
   }
   private warnIfNotStarted(record: ChildRecord): void {
     if (record.state !== "running" || record.activity) return

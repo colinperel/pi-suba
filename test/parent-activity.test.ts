@@ -118,12 +118,14 @@ async function harness(children: ChildRecord[] = [], hasUI = false) {
   const handlers = new Map<string, Handler>()
   const tools = new Map<string, Tool>()
   const appendEntry = vi.fn()
+  const appendUsage = vi.fn()
   const sendMessage = vi.fn()
   const setWidget = vi.fn()
   const start = vi.spyOn(ChildWatcher.prototype, "start").mockImplementation(() => undefined)
   await parentExtension({
     events,
     appendEntry,
+    appendUsage,
     sendMessage,
     registerTool: (tool: Tool) => tools.set(tool.name, tool),
     registerCommand() {},
@@ -150,6 +152,7 @@ async function harness(children: ChildRecord[] = [], hasUI = false) {
     tools,
     snapshots,
     appendEntry,
+    appendUsage,
     sendMessage,
     setWidget,
     emit,
@@ -761,6 +764,157 @@ describe("parent activity event bus", () => {
     expect(parent.snapshots).toEqual([{ activeCount: 0 }, { activeCount: 0 }, { activeCount: 0 }])
     expect((await parent.list())[0]?.state).toBe("running")
     expect(parent.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it("appends parent usage entries on watcher completion and suba_resume without double-counting", async () => {
+    const child = await record("review-r1", {
+      profile: "reviewer",
+      runId: "0123456789abcdef",
+      target: { kind: "tmux", id: "%4" },
+    })
+    const turn1Usage = {
+      input: 400,
+      output: 120,
+      cacheRead: 100,
+      cacheWrite: 0,
+      totalTokens: 620,
+      cost: { input: 0.02, output: 0.03, cacheRead: 0.005, cacheWrite: 0, total: 0.055 },
+    }
+    const turn2Usage = {
+      input: 150,
+      output: 50,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 200,
+      cost: { input: 0.01, output: 0.01, cacheRead: 0, cacheWrite: 0, total: 0.02 },
+    }
+    await seedSession(child.sessionFile, root, undefined, [
+      {
+        type: "message",
+        id: "a1",
+        message: {
+          role: "assistant",
+          provider: "openai",
+          model: "gpt-6.2-astra",
+          usage: turn1Usage,
+          content: [{ type: "text", text: "first pass" }],
+        },
+      },
+    ])
+    const parent = await harness([child])
+    await parent.emit("session_start")
+    await writeEvent(child.artifactDir, {
+      version: 1,
+      childId: child.id,
+      sequence: 1,
+      timestamp: 1,
+      type: "completed",
+    })
+    await parent.tick()
+    expect(parent.appendUsage).toHaveBeenCalledTimes(1)
+    expect(parent.appendUsage).toHaveBeenLastCalledWith({
+      kind: "subagent",
+      provider: "openai",
+      model: "gpt-6.2-astra",
+      usage: turn1Usage,
+      note: "review-r1 (reviewer)",
+    })
+
+    await writeFile(join(child.artifactDir, "profile.md"), "reviewer prompt\n")
+    await parent.execute("suba_resume", { id: child.id, task: "follow-up" })
+    await writeFile(
+      child.sessionFile,
+      `${JSON.stringify({
+        type: "message",
+        id: "a2",
+        message: {
+          role: "assistant",
+          provider: "openai",
+          model: "gpt-6.2-astra",
+          usage: turn2Usage,
+          content: [{ type: "text", text: "second pass" }],
+        },
+      })}\n`,
+      { flag: "a" },
+    )
+    await writeEvent(child.artifactDir, {
+      version: 1,
+      childId: child.id,
+      sequence: 2,
+      timestamp: 2,
+      type: "completed",
+    })
+    await parent.tick()
+    expect(parent.appendUsage).toHaveBeenCalledTimes(2)
+    expect(parent.appendUsage).toHaveBeenLastCalledWith({
+      kind: "subagent",
+      provider: "openai",
+      model: "gpt-6.2-astra",
+      usage: turn2Usage,
+      note: "review-r1 (reviewer)",
+    })
+  })
+
+  it("delivers completion via watcher and resolves suba_finish even when pi.appendUsage throws", async () => {
+    const usage = {
+      input: 100,
+      output: 25,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 125,
+      cost: { input: 0.01, output: 0.01, cacheRead: 0, cacheWrite: 0, total: 0.02 },
+    }
+    const watched = await record("watch-err", {
+      profile: "reviewer",
+      runId: "0123456789abcdef",
+      target: { kind: "tmux", id: "%10" },
+    })
+    const manual = await record("finish-err", {
+      state: "awaiting-parent",
+      paneId: "%11",
+      target: { kind: "tmux", id: "%11" },
+    })
+    for (const child of [watched, manual]) {
+      await seedSession(child.sessionFile, root, undefined, [
+        {
+          type: "message",
+          id: "a1",
+          message: {
+            role: "assistant",
+            provider: "openai",
+            model: "gpt-6.2-astra",
+            usage,
+            content: [{ type: "text", text: "done" }],
+          },
+        },
+      ])
+    }
+    const parent = await harness([watched, manual])
+    parent.appendUsage.mockImplementation(() => {
+      throw new Error("usage sink unavailable")
+    })
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+
+    await parent.emit("session_start")
+    await writeEvent(watched.artifactDir, {
+      version: 1,
+      childId: watched.id,
+      sequence: 1,
+      timestamp: 1,
+      type: "completed",
+    })
+    await parent.tick()
+    expect(parent.sendMessage).toHaveBeenCalledTimes(1)
+    expect((await parent.list()).find((r) => r.id === watched.id)?.state).toBe("completed")
+
+    const finishRes = await parent.execute("suba_finish", {
+      id: manual.id,
+      result: "Verified after appendUsage failure",
+    })
+    expect(finishRes.details.state).toBe("completed")
+    expect((await parent.list()).find((r) => r.id === manual.id)?.state).toBe("completed")
+    expect(parent.appendUsage).toHaveBeenCalledTimes(2)
+    expect(stderrSpy).toHaveBeenCalled()
   })
 
   it("hides the built-in default profile from tool schema when defaultProfile is custom", async () => {
