@@ -280,7 +280,7 @@ describe("parent watcher", () => {
     vi.spyOn(protocol, "readEvents").mockResolvedValue([
       { version: 1, childId: record.id, sequence: 1, timestamp: 1, type: "completed" },
     ])
-    let release!: (result: { text: string }) => void
+    let release!: (result: Awaited<ReturnType<typeof sessions.extractResult>>) => void
     vi.spyOn(sessions, "extractResult").mockImplementation(
       () =>
         new Promise((resolve) => {
@@ -298,7 +298,7 @@ describe("parent watcher", () => {
     await vi.waitFor(() => expect(release).toBeTypeOf("function"))
     watcher.stop()
     watcher.start()
-    release({ text: "old result" })
+    release({ text: "old result", nextEntry: 2, records: [] })
     await checking
     watcher.stop()
     expect(update).not.toHaveBeenCalled()

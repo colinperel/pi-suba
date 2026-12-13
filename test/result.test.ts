@@ -45,7 +45,7 @@ describe("completed result rendering", () => {
 
   it("keeps context metadata out of result previews and renders it on collapsed cards", () => {
     const content =
-      "Subagent worker (abc) completed:\nLast request context: 202,000 tokens, including cached input\n\nfinished"
+      "Subagent worker (abc) completed:\nLast request context: 202,000 tokens, including cached input\nSubmitted by: routed/model\n\nfinished"
     expect(resultBody(content)).toBe("finished")
     expect(
       resultBody("Subagent worker failed: unavailable\nLast request context: unavailable"),

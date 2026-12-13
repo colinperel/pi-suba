@@ -278,6 +278,171 @@ describe("parent activity event bus", () => {
     },
   )
 
+  it("attributes the accepted report to its assistant, not the launch, selection, or last usage", async () => {
+    const child = await record("review", {
+      startedAt: 100,
+      resultAfterEntry: 3,
+      usageAfterEntry: 1,
+    })
+    child.resolvedLaunch.model = "router/auto"
+    child.resolvedLaunch.thinking = "high"
+    child.activity = {
+      version: 1,
+      childId: child.id,
+      sequence: 1,
+      updatedAt: 200,
+      state: "done",
+      provider: "selected",
+      model: "alias",
+      thinking: "low",
+    }
+    const report = { summary: "  Review complete.  ", artifacts: ["report.md"] }
+    const done = (id: string) => ({ type: "toolCall", name: "suba_done", id, arguments: report })
+    const submittedBy = {
+      provider: "openrouter",
+      model: "auto",
+      responseModel: "vendor/concrete",
+      thinking: "medium",
+      providerThinkingLevel: "balanced",
+    }
+    await seedSession(child.sessionFile, root, undefined, [
+      {
+        type: "message",
+        message: { role: "assistant", provider: "prior", model: "run", usage: { input: 500 } },
+      },
+      { type: "compaction" },
+      { type: "message", message: { role: "user", content: "private prompt" } },
+      {
+        type: "message",
+        message: {
+          role: "assistant",
+          provider: "first",
+          model: "candidate",
+          content: [done("stale")],
+          usage: { input: 10 },
+        },
+      },
+      { type: "compaction", summary: "private summary", usage: { input: 5 } },
+      {
+        type: "message",
+        message: {
+          role: "assistant",
+          provider: "openrouter",
+          model: "auto",
+          responseModel: "vendor/concrete",
+          thinkingLevel: "medium",
+          providerThinkingLevel: "balanced",
+          content: [done("accepted")],
+        },
+      },
+      {
+        type: "message",
+        message: {
+          role: "assistant",
+          provider: "later",
+          model: "sibling",
+          content: [{ type: "text", text: "private prose" }],
+        },
+      },
+      { type: "usage", provider: "nested", model: "tool", usage: { output: 3, cost: 0.2 } },
+    ])
+    await writeEvent(child.artifactDir, {
+      version: 1,
+      childId: child.id,
+      sequence: 1,
+      timestamp: 350,
+      type: "completed",
+      report,
+      toolCallId: "accepted",
+    })
+    const parent = await harness([child])
+    await parent.emit("session_start")
+    const message = parent.sendMessage.mock.calls[0]![0]
+    expect(message.details.runtime).toMatchObject({
+      requested: { model: "router/auto", thinking: "high" },
+      submittedBy,
+      startedAt: 100,
+      finishedAt: 350,
+      elapsedMs: 250,
+      turns: 3,
+      routeSwitches: 2,
+      compactions: 1,
+      usage: { input: 15, output: 3, totalTokens: 18, cost: { total: 0.2 } },
+    })
+    expect(message.content).toContain("Submitted by: openrouter/auto")
+    expect(message.content).toContain("vendor/concrete")
+    expect(message.content).toContain(`\n\n${report.summary}\n\nArtifact references`)
+    expect(JSON.stringify(message)).not.toContain("private")
+    expect(parent.appendUsage).toHaveBeenCalledTimes(4)
+    const stored = parent.appendEntry.mock.calls.at(-1)![1]
+    const restored = await harness([JSON.parse(JSON.stringify(stored))])
+    await restored.emit("session_start")
+    const listing = (await restored.execute("suba_list")).details.records[0]
+    expect(listing.runtime).toEqual(message.details.runtime)
+    expect(listing.elapsedMs).toBe(250)
+    expect(restored.appendUsage).not.toHaveBeenCalled()
+    expect(restored.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it.each(["auto", "failed", "legacy", "unmatched", "missing", "ambiguous", "blank", "aborted"])(
+    "only credits a matching successful assistant for %s completion",
+    async (mode) => {
+      const child = await record(mode)
+      child.resolvedLaunch.model = "requested/alias"
+      const report = { summary: "final" }
+      const author = { provider: "actual", model: "writer" }
+      const done = { type: "toolCall", name: "suba_done", id: "other", arguments: report }
+      if (mode === "missing") await rm(child.sessionFile)
+      else
+        await seedSession(child.sessionFile, root, undefined, [
+          {
+            type: "message",
+            message: {
+              role: "assistant",
+              ...(mode === "blank" ? {} : author),
+              stopReason: mode === "aborted" ? "aborted" : "toolUse",
+              content: [{ type: "text", text: "final" }, done],
+            },
+          },
+          {
+            type: "message",
+            message: {
+              role: "assistant",
+              provider: "last",
+              model: "attempt",
+              content: mode === "ambiguous" ? [done] : [],
+              stopReason: mode === "failed" ? "error" : "toolUse",
+            },
+          },
+        ])
+      await writeEvent(child.artifactDir, {
+        version: 1,
+        childId: child.id,
+        sequence: 1,
+        timestamp: Date.now(),
+        type: "completed",
+        ...(mode === "auto" || mode === "failed" ? {} : { report }),
+        ...(mode === "unmatched" ? { toolCallId: "absent" } : {}),
+      })
+      const parent = await harness([child])
+      await parent.emit("session_start")
+      const { details, content } = parent.sendMessage.mock.calls[0]![0]
+      expect(details.state).toBe(mode === "failed" ? "failed" : "completed")
+      expect(details.runtime.requested.model).toBe("requested/alias")
+      if (mode === "auto" || mode === "legacy") {
+        expect(details.runtime.submittedBy).toEqual(author)
+        expect(content).toContain("Submitted by: actual/writer")
+      } else {
+        expect(details.runtime.submittedBy).toBeUndefined()
+        expect(content).not.toContain("Submitted by: actual/writer")
+        expect(content).not.toContain("requested/alias")
+      }
+      if (mode === "failed")
+        expect(details.runtime.lastAssistant).toMatchObject({ provider: "last", model: "attempt" })
+      else expect(content).toContain("\n\nfinal")
+    },
+  )
+
   it.each([202000, undefined])(
     "exposes completion context %s and restores it before resume",
     async (tokens) => {
@@ -582,6 +747,9 @@ describe("parent activity event bus", () => {
       else if (ending === "exit") await writeFile(join(child.artifactDir, "process-exit"), "23")
       else vi.mocked(paneExists).mockResolvedValueOnce(false)
       await parent.tick()
+      const { details } = parent.sendMessage.mock.calls[0]![0]
+      expect(details.runtime).toMatchObject({ turns: 0, compactions: 0 })
+      expect(details.runtime.submittedBy).toBeUndefined()
       expect(parent.snapshots).toEqual([{ activeCount: 1 }, { activeCount: 0 }])
     },
   )
@@ -846,6 +1014,10 @@ describe("parent activity event bus", () => {
     })
     await parent.tick()
     expect(parent.appendUsage).toHaveBeenCalledTimes(2)
+    expect(parent.sendMessage.mock.calls.at(-1)![0].details.runtime).toMatchObject({
+      turns: 1,
+      usage: turn2Usage,
+    })
     expect(parent.appendUsage).toHaveBeenLastCalledWith({
       kind: "subagent",
       provider: "openai",
@@ -912,6 +1084,8 @@ describe("parent activity event bus", () => {
       result: "Verified after appendUsage failure",
     })
     expect(finishRes.details.state).toBe("completed")
+    expect(finishRes.details.runtime).toMatchObject({ turns: 1, usage: { totalTokens: 125 } })
+    expect(finishRes.details.runtime.submittedBy).toBeUndefined()
     expect((await parent.list()).find((r) => r.id === manual.id)?.state).toBe("completed")
     expect(parent.appendUsage).toHaveBeenCalledTimes(2)
     expect(stderrSpy).toHaveBeenCalled()

@@ -5,6 +5,8 @@ description: Release notes for pi-suba.
 
 ## Unreleased
 
+- Identify the submitting assistant in completion notifications and expose per-run timing, routes, thinking, turns, compactions and usage in parent result details and `suba_list`.
+
 - Add `manualCompletionTools` for tools that need the child to stay alive between turns.
 
 - Allow configured extension tools in children with the additive `childTools` setting.

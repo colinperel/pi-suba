@@ -501,7 +501,7 @@ describe("child completion", () => {
       expect(calls).toBe(2)
       expect(shutdowns).toBe(1)
       expect(await readEvents(artifactDir, 0)).toMatchObject([
-        { type: "completed", report: { summary: "optional hardening" } },
+        { type: "completed", toolCallId: "done-2", report: { summary: "optional hardening" } },
       ])
     },
   )

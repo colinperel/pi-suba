@@ -3,6 +3,7 @@ import { isAbsolute, join, relative, sep } from "node:path"
 import type { ChildFlags } from "../shared/config.ts"
 import { subaDirectory } from "../shared/paths.ts"
 import type { CompletionReport, ChildActivity, ThinkingLevel } from "../shared/protocol.ts"
+import { extractResult, type AssistantRoute, type RunStats } from "../shared/sessions.ts"
 import type { AllowedToolPolicy } from "../shared/profiles.ts"
 import type { TerminalTarget } from "../shared/terminal.ts"
 
@@ -28,6 +29,13 @@ export interface ResolvedLaunch {
   /** Missing in records written before child flags existed. */
   flags?: ChildFlags
 }
+export interface ChildRuntime extends Partial<RunStats> {
+  requested: Pick<ResolvedLaunch, "model" | "thinking">
+  startedAt: number
+  finishedAt: number
+  elapsedMs: number
+  submittedBy?: AssistantRoute
+}
 export interface ChildRecord {
   id: string
   revision: number
@@ -45,6 +53,7 @@ export interface ChildRecord {
   startedAt: number
   resultAfterEntry: number
   usageAfterEntry?: number
+  runtime?: ChildRuntime
   report?: CompletionReport
   result?: string
   error?: string
@@ -124,9 +133,39 @@ export function isLive(record: ChildRecord): boolean {
   )
 }
 
-export function fallbackModelSpec(record: ChildRecord): string | undefined {
+function fallbackModelSpec(record: ChildRecord): string | undefined {
   if (record.activity?.provider && record.activity?.model) {
     return `${record.activity.provider}/${record.activity.model}`
   }
   return record.resolvedLaunch.model
+}
+
+export async function readChildRun(
+  record: ChildRecord,
+  event?: { timestamp?: number; report?: CompletionReport; toolCallId?: string },
+) {
+  const { startedAt, resolvedLaunch, resultAfterEntry, usageAfterEntry = resultAfterEntry } = record
+  const finishedAt =
+    typeof event?.timestamp === "number" && event.timestamp >= startedAt
+      ? event.timestamp
+      : Date.now()
+  const runtime: ChildRuntime = {
+    requested: { model: resolvedLaunch.model, thinking: resolvedLaunch.thinking },
+    startedAt,
+    finishedAt,
+    elapsedMs: Math.max(0, finishedAt - startedAt),
+  }
+  let result: Awaited<ReturnType<typeof extractResult>>
+  try {
+    result = await extractResult(record.sessionFile, resultAfterEntry, {
+      usageAfterEntry,
+      fallbackModel: fallbackModelSpec(record),
+      report: event?.report,
+      toolCallId: event?.toolCallId,
+    })
+  } catch {
+    // Missing session evidence must not block delivery of a terminal event.
+    result = { records: [], nextEntry: usageAfterEntry }
+  }
+  return { ...result, runtime: { ...runtime, ...result.stats } }
 }

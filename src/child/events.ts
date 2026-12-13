@@ -22,7 +22,7 @@ export class EventWriter {
   private async emit(
     event:
       | { type: "ask" | "notify"; message: string }
-      | { type: "completed"; report?: CompletionReport }
+      | { type: "completed"; report?: CompletionReport; toolCallId?: string }
       | { type: "failed"; error: string },
   ): Promise<void> {
     this.sequence += 1
@@ -40,8 +40,8 @@ export class EventWriter {
   notify(message: string): Promise<void> {
     return this.emit({ type: "notify", message })
   }
-  completed(report?: CompletionReport): Promise<void> {
-    return this.emit({ type: "completed", ...(report ? { report } : {}) })
+  completed(report?: CompletionReport, toolCallId?: string): Promise<void> {
+    return this.emit({ type: "completed", report, toolCallId })
   }
   failed(error: string): Promise<void> {
     return this.emit({ type: "failed", error })

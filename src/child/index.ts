@@ -12,6 +12,10 @@ import { ActivityRecorder } from "./activity.ts"
 import { EventWriter } from "./events.ts"
 
 type Lifecycle = "running" | "awaiting-parent" | "completing" | "terminated"
+interface Submission {
+  report: CompletionReport
+  toolCallId: string
+}
 const TRUNCATION_ERROR = "response truncated at output token limit"
 
 function latestVisibleAssistant(ctx: ExtensionContext): {
@@ -66,7 +70,7 @@ export default function (pi: ExtensionAPI) {
   const activity = new ActivityRecorder(childId, artifactDir)
   const events = new EventWriter(childId, artifactDir)
   let lifecycle: Lifecycle = "running"
-  let pendingReport: CompletionReport | undefined
+  let pendingReport: Submission | undefined
   let preflight = false
   let deliveryProgress = 0
   let compacting = false
@@ -133,15 +137,12 @@ export default function (pi: ExtensionAPI) {
       })
     : undefined
 
-  const finish = async (
-    ctx: ExtensionContext,
-    result?: { report: CompletionReport } | { error: string },
-  ) => {
+  const finish = async (ctx: ExtensionContext, result?: Submission | { error: string }) => {
     if (lifecycle !== "running") return
     lifecycle = "completing"
     try {
       if (result && "error" in result) await events.failed(result.error)
-      else await events.completed(result?.report)
+      else await events.completed(result?.report, result?.toolCallId)
     } catch (error) {
       lifecycle = "running"
       throw error
@@ -171,11 +172,11 @@ export default function (pi: ExtensionAPI) {
           }),
         ),
       }),
-      async execute(_id, params) {
+      async execute(toolCallId, params) {
         validateCompletionReport(params)
         if (lifecycle !== "running")
           throw new Error(`suba_done is unavailable while lifecycle is ${lifecycle}`)
-        pendingReport = params
+        pendingReport = { report: params, toolCallId }
         return {
           content: [
             {
@@ -319,7 +320,7 @@ export default function (pi: ExtensionAPI) {
     const recovery = overflowRecovery
     overflowRecovery = undefined
     if (pendingReport) {
-      await finish(ctx, { report: pendingReport })
+      await finish(ctx, pendingReport)
       pendingReport = undefined
       return
     }

@@ -10,7 +10,7 @@ import type { SessionUsageRecord } from "../shared/sessions.ts"
 import { registerCommands } from "./commands.ts"
 import { registerTools, type ManagerHost } from "./tools.ts"
 import { isLive, restoreRegistry, type ChildRecord } from "./registry.ts"
-import { renderSubagentMessage, type SubagentMessageDetails } from "./result.ts"
+import { renderSubagentMessage, submissionLabel, type SubagentMessageDetails } from "./result.ts"
 import { ChildWatcher } from "./watcher.ts"
 import { ActivityWidget, projectWidget } from "./widget.ts"
 
@@ -124,7 +124,10 @@ export default async function (pi: ExtensionAPI) {
                 ? notify.content.replace(
                     /^[^\n]*/,
                     (header) =>
-                      `${header}\n${formatRequestContext(record.lastRequestContextTokens)}`,
+                      `${header}\n${formatRequestContext(record.lastRequestContextTokens)}` +
+                      (record.state === "completed" && record.runtime
+                        ? `\n${submissionLabel(record.runtime)}`
+                        : ""),
                   )
                 : notify.content,
             display: true,
@@ -139,7 +142,8 @@ export default async function (pi: ExtensionAPI) {
               model: record.activity?.model ?? record.resolvedLaunch.model,
               thinking: record.activity?.thinking ?? record.resolvedLaunch.thinking,
               lastRequestContextTokens: record.lastRequestContextTokens,
-              elapsed: Date.now() - record.startedAt,
+              elapsed: record.runtime?.elapsedMs ?? Date.now() - record.startedAt,
+              runtime: record.runtime,
               error: record.error,
               report: record.report,
             } satisfies SubagentMessageDetails,

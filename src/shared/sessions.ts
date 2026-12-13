@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import type { Usage } from "@earendil-works/pi-ai"
-import { latestRequestContextTokens } from "./context-tokens.ts"
+import { requestContextTokens } from "./context-tokens.ts"
+import { THINKING_LEVELS, type CompletionReport, type ThinkingLevel } from "./protocol.ts"
 
 interface Entry {
   type: string
@@ -16,6 +17,8 @@ interface Entry {
     provider?: string
     model?: string
     responseModel?: string
+    thinkingLevel?: ThinkingLevel
+    providerThinkingLevel?: string
     usage?: unknown
     content?: unknown
     stopReason?: string
@@ -30,9 +33,30 @@ export interface SessionUsageRecord {
   usage: Usage
 }
 
-export interface ExtractedSessionUsage {
+export interface AssistantRoute {
+  provider: string
+  model: string
+  responseModel?: string
+  thinking?: ThinkingLevel
+  providerThinkingLevel?: string
+}
+
+export interface RunStats {
+  turns: number
+  compactions: number
+  routeSwitches: number
+  lastAssistant?: AssistantRoute
+  usage?: Usage
+}
+
+interface SessionResult {
   records: SessionUsageRecord[]
   nextEntry: number
+  stats?: RunStats
+  text?: string
+  error?: string
+  submittedBy?: AssistantRoute
+  lastRequestContextTokens?: number
 }
 
 function nonNegativeNumber(value: unknown): number {
@@ -130,17 +154,62 @@ function addUsage(target: Usage, delta: Usage): void {
   }
 }
 
-export async function extractSessionUsage(
+type Message = NonNullable<Entry["message"]>
+
+function routeId(value: unknown): string | undefined {
+  const id = nonEmptyString(value)
+  return id && !/[\s\p{Cc}]/u.test(id) ? id : undefined
+}
+
+// Selection and billing fallbacks are not evidence of who answered.
+function assistantRoute(message: Message): AssistantRoute | undefined {
+  const provider = routeId(message.provider)
+  const model = routeId(message.model)
+  if (!provider || !model) return undefined
+  const thinking = message.thinkingLevel
+  return {
+    provider,
+    model,
+    responseModel: routeId(message.responseModel),
+    thinking: thinking && THINKING_LEVELS.includes(thinking) ? thinking : undefined,
+    providerThinkingLevel: routeId(message.providerThinkingLevel),
+  }
+}
+
+function submittedReport(message: Message, report: CompletionReport, toolCallId?: string): boolean {
+  if (!Array.isArray(message.content)) return false
+  return message.content.some((part) => {
+    if (part?.type !== "toolCall" || part.name !== "suba_done") return false
+    if (toolCallId !== undefined) return !!nonEmptyString(toolCallId) && part.id === toolCallId
+    // Older events lack the accepted call ID. Require the same report, not just a tool name.
+    return (
+      part.arguments?.summary === report.summary &&
+      JSON.stringify(part.arguments.artifacts) === JSON.stringify(report.artifacts)
+    )
+  })
+}
+
+export async function extractResult(
   path: string,
   afterEntry = 0,
-  fallbackModel?: string,
-): Promise<ExtractedSessionUsage> {
+  {
+    usageAfterEntry = afterEntry,
+    fallbackModel,
+    report,
+    toolCallId,
+  }: {
+    usageAfterEntry?: number
+    fallbackModel?: string
+    report?: CompletionReport
+    toolCallId?: string
+  } = {},
+): Promise<SessionResult> {
   let raw: string
   try {
     raw = await readFile(path, "utf8")
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return { records: [], nextEntry: afterEntry }
+      return { records: [], nextEntry: usageAfterEntry }
     }
     throw error
   }
@@ -149,7 +218,48 @@ export async function extractSessionUsage(
   let currentProvider = fallback.provider
   let currentModel = fallback.model
   const grouped = new Map<string, SessionUsageRecord>()
+  const stats: RunStats = { turns: 0, routeSwitches: 0, compactions: 0 }
+  const result: SessionResult = { records: [], nextEntry: usageAfterEntry, stats }
+  let reportMatched = false
   let parsedLines = 0
+
+  const observeAssistant = (message: Message) => {
+    const route = assistantRoute(message)
+    const previous = stats.lastAssistant
+    if (
+      route &&
+      previous &&
+      (previous.provider !== route.provider ||
+        (previous.responseModel ?? previous.model) !== (route.responseModel ?? route.model))
+    )
+      stats.routeSwitches++
+    stats.turns++
+    stats.lastAssistant = route
+    result.lastRequestContextTokens =
+      requestContextTokens(message) ?? result.lastRequestContextTokens
+
+    const successful =
+      message.stopReason === undefined ||
+      message.stopReason === "stop" ||
+      message.stopReason === "toolUse"
+    if (report) {
+      if (successful && submittedReport(message, report, toolCallId)) {
+        // Repeated legacy submissions of identical reports are ambiguous.
+        result.submittedBy = reportMatched ? undefined : route
+        reportMatched = true
+      }
+    } else if (message.stopReason === "error") {
+      result.error = nonEmptyString(message.errorMessage) ?? "provider request failed"
+      result.text = undefined
+      result.submittedBy = undefined
+    } else {
+      const text = assistantText(message)
+      if (!text) return
+      result.text = text
+      result.error = undefined
+      result.submittedBy = successful ? route : undefined
+    }
+  }
 
   for (let index = 0; index < lines.length; index++) {
     let entry: Entry
@@ -163,6 +273,8 @@ export async function extractSessionUsage(
     }
     parsedLines = index + 1
 
+    if (!entry || typeof entry !== "object") continue
+    if (index >= afterEntry && entry.type === "compaction") stats.compactions++
     if (entry.type === "model_change") {
       const nextProvider = nonEmptyString(entry.provider)
       const nextModel = nonEmptyString(entry.modelId)
@@ -185,6 +297,7 @@ export async function extractSessionUsage(
         provider = msgProvider ?? currentProvider
         model = msgResponseModel ?? msgModel ?? currentModel
         rawUsage = entry.message.usage
+        if (index >= afterEntry) observeAssistant(entry.message)
       } else if (entry.message.role === "toolResult" && entry.message.usage) {
         const explicitProvider = nonEmptyString(entry.message.provider)
         const explicitModel =
@@ -215,9 +328,15 @@ export async function extractSessionUsage(
       rawUsage = entry.usage
     }
 
-    if (index < afterEntry || !rawUsage) continue
+    if (index < Math.min(afterEntry, usageAfterEntry) || !rawUsage) continue
     const usage = normalizeUsage(rawUsage)
     if (!usage) continue
+    // A resume can still owe usage from before this run, but never include it in run totals.
+    if (index >= afterEntry) {
+      if (stats.usage) addUsage(stats.usage, usage)
+      else stats.usage = structuredClone(usage)
+    }
+    if (index < usageAfterEntry) continue
     const resolvedProvider = provider ?? "unknown"
     const resolvedModel = model ?? "unknown"
     const key = `${resolvedProvider}\0${resolvedModel}`
@@ -229,10 +348,9 @@ export async function extractSessionUsage(
     }
   }
 
-  return {
-    records: [...grouped.values()],
-    nextEntry: Math.max(afterEntry, parsedLines),
-  }
+  result.records = [...grouped.values()]
+  result.nextEntry = Math.max(usageAfterEntry, parsedLines)
+  return result
 }
 
 export async function seedSession(
@@ -271,32 +389,14 @@ export async function countSessionEntries(path: string): Promise<number> {
   return raw.split("\n").filter(Boolean).length
 }
 
-export async function extractResult(
-  path: string,
-  afterEntry = 0,
-): Promise<{ text?: string; error?: string; lastRequestContextTokens?: number }> {
-  const lines = (await readFile(path, "utf8")).split("\n").filter(Boolean).slice(afterEntry)
-  const entries = lines.map((line) => JSON.parse(line) as Entry)
-  const tokens = latestRequestContextTokens(entries)
-  const context = tokens === undefined ? {} : { lastRequestContextTokens: tokens }
-  for (let index = entries.length - 1; index >= 0; index--) {
-    const message = entries[index]?.message
-    if (entries[index]?.type !== "message" || message?.role !== "assistant") continue
-    if (message.stopReason === "error")
-      return { ...context, error: message.errorMessage || "provider request failed" }
-    const content = Array.isArray(message.content) ? message.content : []
-    const text = content
-      .filter(
-        (part): part is { type: "text"; text: string } =>
-          !!part &&
-          typeof part === "object" &&
-          (part as { type?: string }).type === "text" &&
-          typeof (part as { text?: unknown }).text === "string",
-      )
-      .map((part) => part.text)
-      .join("\n")
-      .trim()
-    if (text) return { ...context, text }
-  }
-  return context
+function assistantText(message: Message): string {
+  const content = Array.isArray(message.content) ? message.content : []
+  return content
+    .filter(
+      (part): part is { type: "text"; text: string } =>
+        part?.type === "text" && typeof part.text === "string",
+    )
+    .map((part) => part.text)
+    .join("\n")
+    .trim()
 }

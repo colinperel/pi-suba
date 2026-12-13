@@ -2,7 +2,7 @@ import { getMarkdownTheme, type ExtensionContext } from "@earendil-works/pi-codi
 import { Box, Container, Markdown, Spacer, Text, type Component } from "@earendil-works/pi-tui"
 import { formatRequestContext } from "../shared/context-tokens.ts"
 import { completionReportText, type CompletionReport } from "../shared/protocol.ts"
-import type { RegistryState } from "./registry.ts"
+import type { ChildRuntime, RegistryState } from "./registry.ts"
 import { formatElapsed, shortModel } from "./widget.ts"
 import { guidanceColor } from "./style.ts"
 
@@ -19,9 +19,19 @@ export interface SubagentMessageDetails {
   model?: string
   thinking?: string
   elapsed?: number
+  runtime?: ChildRuntime
   lastRequestContextTokens?: number
   report?: CompletionReport
   error?: string
+}
+
+export function submissionLabel(runtime: ChildRuntime): string {
+  const route = runtime.submittedBy
+  if (!route) return "Submitted by: unavailable"
+  const { provider, model, thinking, responseModel } = route
+  const concrete =
+    responseModel && responseModel !== model ? ` (response model: ${responseModel})` : ""
+  return `Submitted by: ${provider}/${model}${concrete}${thinking ? ` · thinking ${thinking}` : ""}`
 }
 
 export function resultBody(content: string): string {
@@ -120,6 +130,7 @@ function expandedMetadata(details: SubagentMessageDetails, theme: Theme): Compon
     details.profile ? `profile ${details.profile}` : undefined,
   ].filter((value): value is string => !!value)
   if (invocation.length) lines.push(invocation.join(" · "))
+  if (details.runtime && details.state === "completed") lines.push(submissionLabel(details.runtime))
   const identity = [
     details.id ? `id ${details.id}` : undefined,
     details.paneId ? `pane ${details.paneId}` : undefined,

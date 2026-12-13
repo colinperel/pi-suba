@@ -547,6 +547,32 @@ its failed response says the message was not delivered, includes the bounded lat
 when available, and gives the stable ID for `suba_resume`. An unknown ID is reported separately and
 is not presented as resumable. A failed send never resumes a child automatically.
 
+### Completion runtime
+
+The parent sees `Submitted by: provider/model` above successful reports, including the response
+model when different and the assistant's thinking level when recorded. The report text and artifact
+references are unchanged. `unavailable` means there is no unambiguous submitting assistant; do not
+infer one from the selected model, launch settings, or usage.
+
+Terminal `suba-result` messages carry `details.runtime`. The same snapshot appears in `suba_list`
+and `suba_finish` details. It describes the latest launch or resume, not inherited history:
+
+- `requested.model` and `requested.thinking` are the resolved launch options, if specified.
+- `submittedBy` identifies the assistant that called `suba_done` (by accepted tool call ID; older
+  events require a unique matching report) or supplied the returned text for automatic completion.
+  Failed, interrupted and parent-authored `suba_finish` results have no submitter. `lastAssistant`
+  describes the last attempt, which need not be the submitter. Both use Pi's assistant `provider`
+  and `model`, plus `responseModel`, `thinking` and `providerThinkingLevel` when available.
+- `startedAt` and `finishedAt` are Unix milliseconds; `elapsedMs` ends at the child event or, if
+  unavailable, when the parent observes the outcome.
+- `turns` counts assistant messages, including failed attempts. `routeSwitches` counts changes in
+  provider or response model (falling back to assistant model) between consecutive known attempts.
+  `compactions` counts recorded compactions. `usage` totals available Pi token and cost records,
+  including tool and summary usage. This snapshot does not add a second charge to Pi session totals.
+
+Session-derived fields are best effort. Older stored records may lack `runtime`. No additional
+telemetry is collected; the snapshot excludes prompts, tool arguments and conversation text.
+
 ### Last-request context tokens
 
 Completion notifications and `suba_list` include the latest measured child

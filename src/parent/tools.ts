@@ -14,7 +14,6 @@ import { TOOL_POLICIES } from "../shared/profiles.ts"
 import { readActivity, THINKING_LEVELS, type ThinkingLevel } from "../shared/protocol.ts"
 import {
   countSessionEntries,
-  extractSessionUsage,
   forkEntries,
   seedSession,
   type SessionUsageRecord,
@@ -28,7 +27,7 @@ import {
 } from "../shared/terminal.ts"
 import { launchScriptPath, shellQuote, waitForReceipt, writeCommand } from "../shared/control.ts"
 import type { ChildRecord, RegistryState, ResolvedLaunch } from "./registry.ts"
-import { fallbackModelSpec, isLive, isResumable } from "./registry.ts"
+import { isLive, isResumable, readChildRun } from "./registry.ts"
 import { formatElapsed, shortModel } from "./widget.ts"
 
 const ThinkingSchema = Type.Enum(THINKING_LEVELS, {
@@ -108,21 +107,9 @@ export async function finishChild(
     host.records.set(id, previous)
     throw error
   }
-  const startEntry = previous.usageAfterEntry ?? previous.resultAfterEntry
-  let usageRecords: readonly SessionUsageRecord[] = []
-  let finalized = completed
-  try {
-    const extracted = await extractSessionUsage(
-      completed.sessionFile,
-      startEntry,
-      fallbackModelSpec(previous),
-    )
-    usageRecords = extracted.records
-    finalized = { ...completed, usageAfterEntry: extracted.nextEntry }
-    host.records.set(id, finalized)
-  } catch {
-    // Usage reporting is best-effort and must not block finishing the child.
-  }
+  const { records: usageRecords, nextEntry, runtime } = await readChildRun(previous)
+  const finalized = { ...completed, usageAfterEntry: nextEntry, runtime }
+  host.records.set(id, finalized)
   try {
     host.persist(finalized)
     if (usageRecords.length) {
@@ -664,7 +651,7 @@ export function registerTools(pi: ExtensionAPI, host: ManagerHost): void {
         content: [
           { type: "text", text: `Finished ${record.name} (${record.id}): ${record.result}` },
         ],
-        details: { id: record.id, name: record.name, state: record.state },
+        details: { id: record.id, name: record.name, state: record.state, runtime: record.runtime },
       }
     },
   })
@@ -767,7 +754,8 @@ export function registerTools(pi: ExtensionAPI, host: ManagerHost): void {
           lastRequestContext: formatRequestContext(record.lastRequestContextTokens),
           model: record.activity?.model ?? record.resolvedLaunch.model,
           thinking: record.activity?.thinking ?? record.resolvedLaunch.thinking,
-          elapsedMs: Date.now() - record.startedAt,
+          elapsedMs: record.runtime?.elapsedMs ?? Date.now() - record.startedAt,
+          runtime: record.runtime,
           lastResult: record.result,
           report: record.report,
           error: record.error,

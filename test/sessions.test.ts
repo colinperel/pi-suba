@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest"
 import {
   countSessionEntries,
   extractResult,
-  extractSessionUsage,
   forkEntries,
   seedSession,
 } from "../src/shared/sessions.ts"
@@ -42,9 +41,9 @@ describe("sessions", () => {
     const dir = await mkdtemp(join(tmpdir(), "suba-result-"))
     const path = join(dir, "session.jsonl")
     await seedSession(path, "/work", undefined, [assistant("old"), assistant("new")])
-    expect(await extractResult(path, 2)).toEqual({ text: "new" })
+    expect(await extractResult(path, 2)).toMatchObject({ text: "new" })
     await seedSession(path, "/work", undefined, [assistant("", "error", "overloaded")])
-    expect(await extractResult(path)).toEqual({ error: "overloaded" })
+    expect(await extractResult(path)).toMatchObject({ error: "overloaded" })
   })
 
   it("aggregates session usage after afterEntry across models, entry types, and resumes", async () => {
@@ -132,7 +131,7 @@ describe("sessions", () => {
       ])
 
       // Skip header (0), model_change (1), and parent assistant turn (2).
-      const first = await extractSessionUsage(path, 3)
+      const first = await extractResult(path, 3)
       expect(first.nextEntry).toBe(8)
       expect(first.records).toEqual([
         {
@@ -166,15 +165,15 @@ describe("sessions", () => {
       ])
 
       // Re-reading from nextEntry yields nothing.
-      expect(await extractSessionUsage(path, first.nextEntry)).toEqual({
+      expect(await extractResult(path, first.nextEntry)).toMatchObject({
         records: [],
         nextEntry: 8,
       })
 
       // Trailing partial line is deferred until completed; non-trailing corrupt line is skipped.
       await appendFile(path, '{"type":"message","message":{"role":"assistant"', "utf8")
-      const partial = await extractSessionUsage(path, first.nextEntry)
-      expect(partial).toEqual({ records: [], nextEntry: 8 })
+      const partial = await extractResult(path, first.nextEntry)
+      expect(partial).toMatchObject({ records: [], nextEntry: 8 })
 
       await appendFile(
         path,
@@ -189,7 +188,7 @@ describe("sessions", () => {
         })}\n`,
         "utf8",
       )
-      const resumed = await extractSessionUsage(path, partial.nextEntry)
+      const resumed = await extractResult(path, partial.nextEntry)
       expect(resumed.nextEntry).toBe(10)
       expect(resumed.records).toEqual([
         {
@@ -319,7 +318,7 @@ describe("sessions", () => {
         },
       ])
 
-      const extracted = await extractSessionUsage(path, 1)
+      const extracted = await extractResult(path, 1)
       expect(extracted.nextEntry).toBe(5)
       expect(extracted.records).toEqual([
         {
@@ -374,7 +373,7 @@ describe("sessions", () => {
     const dir = await mkdtemp(join(tmpdir(), "suba-usage-fallback-"))
     const path = join(dir, "session.jsonl")
     try {
-      expect(await extractSessionUsage(join(dir, "missing.jsonl"), 2)).toEqual({
+      expect(await extractResult(join(dir, "missing.jsonl"), 2)).toEqual({
         records: [],
         nextEntry: 2,
       })
@@ -394,8 +393,10 @@ describe("sessions", () => {
           usage: { input: 100, output: 25, cost: 0.005 },
         },
       ])
-      const extracted = await extractSessionUsage(path, 1, "openrouter/anthropic/claude-sonnet-4")
-      expect(extracted).toEqual({
+      const extracted = await extractResult(path, 1, {
+        fallbackModel: "openrouter/anthropic/claude-sonnet-4",
+      })
+      expect(extracted).toMatchObject({
         nextEntry: 3,
         records: [
           {

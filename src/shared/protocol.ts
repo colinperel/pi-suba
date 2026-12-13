@@ -60,6 +60,7 @@ export type ChildEvent =
       timestamp: number
       type: "completed"
       report?: CompletionReport
+      toolCallId?: string
     }
   | {
       version: 1
