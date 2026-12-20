@@ -3,12 +3,14 @@ import {
   validateToolArguments,
   type Tool as AiTool,
 } from "@earendil-works/pi-ai"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { stream as streamAnthropic } from "@earendil-works/pi-ai/api/anthropic-messages"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   createEventBus,
   SessionManager,
+  SettingsManager,
   type ExtensionAPI,
   type ExtensionContext,
 } from "@earendil-works/pi-coding-agent"
@@ -143,7 +145,7 @@ async function harness(children: ChildRecord[] = [], hasUI = false) {
       getSessionFile: () => undefined,
     },
   } as unknown as ExtensionContext
-  const emit = async (name: string) => handlers.get(name)!({}, ctx)
+  const emit = async (name: string, event: unknown = {}) => handlers.get(name)!(event, ctx)
   shutdowns.push(() => emit("session_shutdown"))
   const execute = (name: string, params: any = {}) =>
     tools.get(name)!.execute("call", params, new AbortController().signal, undefined, ctx)
@@ -161,6 +163,104 @@ async function harness(children: ChildRecord[] = [], hasUI = false) {
     list: async (): Promise<ChildRecord[]> => (await execute("suba_list")).details.records,
   }
 }
+
+describe("parent prompt projection", () => {
+  beforeEach(async () => {
+    await mkdir(join(root, "suba"))
+    await writeFile(join(root, "suba", "instructions.md"), "Delegate carefully.")
+  })
+
+  it("adds a section without forcing the prompt, falling back only on legacy hosts", async () => {
+    const parent = await harness()
+    const sections = { existing: "Keep this" }
+    const event = { systemPrompt: "Base", systemPromptOptions: { sections } }
+    expect(await parent.emit("before_agent_start", event)).toBeUndefined()
+    expect(sections).toEqual({ existing: "Keep this", suba: "Delegate carefully." })
+    expect(await parent.emit("before_agent_start", { systemPrompt: "Base" })).toEqual({
+      systemPrompt: "Base\n\nDelegate carefully.",
+    })
+  })
+
+  it("preserves other sections and request-only pins across Anthropic OAuth turns", async () => {
+    const manager = SessionManager.create(root, root)
+    const settings = SettingsManager.inMemory({ compaction: { enabled: false } })
+    let servers = "Original server"
+    const session = await createTestAgentSession(manager, settings, [
+      parentExtension,
+      (pi) => {
+        // Stand in for extensions loaded after Suba, without starting any MCP servers.
+        pi.on("before_agent_start", ({ systemPromptOptions: { sections } }) => {
+          sections.codemode = "Run scripts"
+          sections.mcp_servers = servers
+        })
+        pi.on("context_with_system", ({ messages }) => {
+          const head = messages[0]
+          if (head?.role !== "system") throw new Error("Expected a leading system message")
+          head.sections = { ...head.sections, ops_lead: "Pinned document" }
+          return { messages }
+        })
+      },
+    ])
+    // Exercise the real Anthropic serializer and capture the wire body at the transport boundary.
+    const requests: {
+      system: { text: string }[]
+      messages: { role: string; content: unknown }[]
+    }[] = []
+    const response = [
+      { type: "message_start", message: { id: "test", usage: {} } },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "OK" } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn" } },
+      { type: "message_stop" },
+    ]
+      .map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+      .join("")
+    session.agent.streamFunction = (_model, context) =>
+      streamAnthropic(
+        {
+          ...testModel,
+          api: "anthropic-messages",
+          compat: { supportsMidConvoSystemMessages: true },
+        },
+        context,
+        {
+          apiKey: "dummy-sk-ant-oat",
+          fetch: async (input, init) => {
+            requests.push(await new Request(input, init).json())
+            return new Response(response)
+          },
+        },
+      )
+    try {
+      await session.bindExtensions({})
+      await session.prompt("First turn")
+      expect(session.getLastAssistantText()).toBe("OK")
+      servers = "Updated server"
+      await session.prompt("Second turn")
+      expect(session.getLastAssistantText()).toBe("OK")
+      expect(requests).toHaveLength(2)
+      for (const { system } of requests) {
+        expect(system[0].text).toContain("You are Claude Code")
+        const prompt = system
+          .slice(1)
+          .map((block) => block.text)
+          .join("\n")
+        expect(prompt).toContain("<suba>\nDelegate carefully.\n</suba>")
+        expect(prompt).toContain("Pinned document")
+        expect(prompt).toContain("<codemode>\nRun scripts\n</codemode>")
+        expect(prompt).toContain("<mcp_servers>\nOriginal server\n</mcp_servers>")
+      }
+      const patches = requests[1].messages.filter((message) => message.role === "system")
+      expect(JSON.stringify(patches)).toContain("Updated server")
+      const journal = await readFile(manager.getSessionFile()!, "utf8")
+      expect(journal).toContain("Updated server")
+      expect(journal).not.toContain("Pinned document")
+    } finally {
+      await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" })
+      session.dispose()
+    }
+  })
+})
 
 describe("parent activity event bus", () => {
   it.each(["window", "shared-window"])(

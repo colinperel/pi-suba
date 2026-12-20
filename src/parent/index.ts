@@ -175,6 +175,11 @@ export default async function (pi: ExtensionAPI) {
   })
   pi.on("before_agent_start", (event) => {
     if (!instructions) return
+    // Returning systemPrompt forces Pi to discard other extensions' request-time sections.
+    if (event.systemPromptOptions?.sections) {
+      event.systemPromptOptions.sections.suba = instructions
+      return
+    }
     return { systemPrompt: `${event.systemPrompt}\n\n${instructions}` }
   })
   pi.on("session_start", async (_event, ctx) => {
