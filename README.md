@@ -126,7 +126,7 @@ estimate or automatic cutoff. Apply the same judgment when token metadata is una
 | `suba_send`   | Send guidance to a live child by ID                   |
 | `suba_finish` | Record a verified result and stop an idle or awaiting-parent child |
 | `suba_resume` | Continue a completed or exited child's session        |
-| `suba_list`   | Take a one-time snapshot of child status and activity |
+| `suba_list`   | Take a one-time snapshot of child status and activity, or read one child's full record by `id` |
 
 The `suba` tool accepts:
 

@@ -5,6 +5,8 @@ description: Release notes for pi-suba.
 
 ## Unreleased
 
+- Return a compact status summary from `suba_list` so reports from earlier children no longer refill the parent's context. Pass `id` for one child's full record.
+
 - Identify the submitting assistant in completion notifications and expose per-run timing, routes, thinking, turns, compactions and usage in parent result details and `suba_list`.
 
 - Add `manualCompletionTools` for tools that need the child to stay alive between turns.

@@ -586,6 +586,39 @@ describe("parent activity event bus", () => {
     },
   )
 
+  it("lists compact summaries and returns a full record only by id", async () => {
+    const summary = "finding ".repeat(5_000)
+    const done = await record("done", {
+      state: "completed",
+      result: summary,
+      report: { summary },
+      error: "e".repeat(5_000),
+    })
+    const live = await record("live")
+    const parent = await harness([done, live])
+    await parent.emit("session_start")
+    const read = async (params?: object) =>
+      JSON.parse((await parent.execute("suba_list", params)).content[0].text)
+
+    const listed = await read()
+    expect(listed.map((child: { id: string }) => child.id)).toEqual(["done", "live"])
+    expect(listed[0]).toMatchObject({ name: "done", state: "completed" })
+    expect(JSON.stringify(listed)).not.toContain("finding")
+    expect(JSON.stringify(listed).length).toBeLessThan(1_500)
+
+    const full = await read({ id: "done", status: "running" })
+    expect(full).toHaveLength(1)
+    expect(full[0]).toMatchObject({
+      id: "done",
+      lastResult: summary,
+      report: { summary },
+      sessionFile: done.sessionFile,
+      cwd: root,
+    })
+    for (const id of ["nope", ""])
+      await expect(parent.execute("suba_list", { id })).rejects.toThrow(`Unknown subagent: ${id}`)
+  })
+
   it.each([false, true])(
     "records progress without waking or steering Pi (streaming=%s)",
     async (isStreaming) => {

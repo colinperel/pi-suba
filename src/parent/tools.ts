@@ -43,6 +43,8 @@ const ContextSchema = Type.Enum(["fresh", "fork"], {
   description:
     "Conversation context for the child. A fresh child receives no parent conversation, so make its task self-contained or name the applicable handoff files. Use fork only when required context cannot be captured adequately in the task or handoff files.",
 })
+const LISTED_ERROR_CHARS = 300
+
 function controlPrompt(allowDone: boolean): string {
   const common = `You are a delegated Pi subagent. Complete the assigned task independently. Use suba_notify for nonurgent updates; it does not wake the parent. Use suba_ask when parent action is needed now; it pauses until guidance arrives. Historical suba_ping calls used this blocking behavior; use suba_ask, not suba_ping.`
   if (!allowDone)
@@ -727,18 +729,25 @@ export function registerTools(pi: ExtensionAPI, host: ManagerHost): void {
     name: "suba_list",
     label: "Suba List",
     description:
-      "List subagent registry and live activity once when status details are needed. Never call repeatedly or combine with sleep to wait for results.",
+      "List a compact status summary of subagents once when status is needed. Pass id for one child's full record, including its report, runtime, session file and cwd. Never call repeatedly or combine with sleep to wait for results.",
     parameters: Type.Object({
+      id: Type.Optional(
+        Type.String({ description: "Return only this child's full record. Ignores status." }),
+      ),
       status: Type.Optional(Type.Enum(["running", "completed", "all"], { type: "string" })),
     }),
     async execute(_call, params) {
+      if (params.id !== undefined && !host.records.has(params.id))
+        throw new Error(`Unknown subagent: ${params.id}`)
       const records = [...host.records.values()]
         .filter((record) =>
-          params.status === "running"
-            ? isLive(record)
-            : params.status === "completed"
-              ? !isLive(record)
-              : true,
+          params.id !== undefined
+            ? record.id === params.id
+            : params.status === "running"
+              ? isLive(record)
+              : params.status === "completed"
+                ? !isLive(record)
+                : true,
         )
         .map((record) => ({
           id: record.id,
@@ -762,8 +771,31 @@ export function registerTools(pi: ExtensionAPI, host: ManagerHost): void {
           cwd: record.cwd,
           resumable: isResumable(record),
         }))
+      // Reports accumulate over a session, so the model gets them only on request by id.
+      const visible =
+        params.id !== undefined
+          ? records
+          : records.map((record) => ({
+              id: record.id,
+              name: record.name,
+              profile: record.profile,
+              state: record.state,
+              activity: record.activity && {
+                state: record.activity.state,
+                activity: record.activity.activity,
+                toolName: record.activity.toolName,
+                updatedAt: record.activity.updatedAt,
+              },
+              model: record.model,
+              thinking: record.thinking,
+              elapsedMs: record.elapsedMs,
+              lastRequestContextTokens: record.lastRequestContextTokens,
+              lastRequestContext: record.lastRequestContext,
+              error: record.error?.slice(0, LISTED_ERROR_CHARS),
+              resumable: record.resumable,
+            }))
       return {
-        content: [{ type: "text", text: JSON.stringify(records, null, 2) }],
+        content: [{ type: "text", text: JSON.stringify(visible) }],
         details: { records },
       }
     },
