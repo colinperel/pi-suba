@@ -532,7 +532,9 @@ With automatic completion enabled, a child completes when its agent settles succ
 `autoComplete` or profile `auto-complete` to `false` to keep it interactive between turns until it
 calls `suba_done`, the parent calls `suba_finish`, or the child exits. Set `allowDone: false`
 (profile: `allow-done: false`) to remove `suba_done`; `suba_resume` retains this setting unless
-overridden. A terminal provider error or failed overflow recovery ends the child
+overridden. When a manual child settles with a nonblank final text answer instead of an
+explicit handoff, Suba forwards the answer as a guidance request and leaves the child open.
+This does not count as completion or merge approval. A terminal provider error or failed overflow recovery ends the child
 and reports the failure to the parent in either mode. User-aborted turns leave the child waiting.
 
 If a child closes without a result, it can be marked interrupted. Use `suba_resume` with its stable

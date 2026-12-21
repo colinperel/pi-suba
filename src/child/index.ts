@@ -8,6 +8,7 @@ import {
   type CompletionReport,
   type ThinkingLevel,
 } from "../shared/protocol.ts"
+import { assistantText } from "../shared/sessions.ts"
 import { ActivityRecorder } from "./activity.ts"
 import { EventWriter } from "./events.ts"
 
@@ -71,6 +72,7 @@ export default function (pi: ExtensionAPI) {
   const events = new EventWriter(childId, artifactDir)
   let lifecycle: Lifecycle = "running"
   let pendingReport: Submission | undefined
+  let finalText = ""
   let preflight = false
   let deliveryProgress = 0
   let compacting = false
@@ -213,6 +215,11 @@ export default function (pi: ExtensionAPI) {
       }
     },
   })
+  const askParent = async (message: string) => {
+    lifecycle = "awaiting-parent"
+    await events.ask(message)
+    await activity.waiting()
+  }
   pi.registerTool({
     name: "suba_ask",
     label: "Suba Ask",
@@ -224,9 +231,7 @@ export default function (pi: ExtensionAPI) {
     async execute(_id, params) {
       if (lifecycle !== "running")
         throw new Error(`suba_ask is unavailable while lifecycle is ${lifecycle}`)
-      lifecycle = "awaiting-parent"
-      await events.ask(params.message)
-      await activity.waiting()
+      await askParent(params.message)
       return {
         content: [{ type: "text", text: "Parent guidance requested. Waiting for input." }],
         details: {},
@@ -286,6 +291,7 @@ export default function (pi: ExtensionAPI) {
   }
   pi.on("agent_start", (_event, ctx) => {
     overflowRecovery = undefined
+    finalText = ""
     if (lifecycle === "terminated" || lifecycle === "completing") {
       ctx.abort()
       return
@@ -305,7 +311,12 @@ export default function (pi: ExtensionAPI) {
   pi.on("turn_start", () => working(() => activity.model()))
   pi.on("before_provider_request", () => working(() => activity.model()))
   pi.on("message_end", async (event) => {
-    const tokens = requestContextTokens(event.message)
+    // A resumed session can still have an older successful answer on its branch.
+    const { message } = event
+    if (!automatic)
+      finalText =
+        message.role === "assistant" && message.stopReason === "stop" ? assistantText(message) : ""
+    const tokens = requestContextTokens(message)
     if (tokens !== undefined) await activity.update({ lastRequestContextTokens: tokens })
   })
   pi.on("message_update", () => working(() => activity.streaming()))
@@ -350,6 +361,10 @@ export default function (pi: ExtensionAPI) {
     if (message?.stopReason === "length")
       return finish(ctx, { error: message.errorMessage || TRUNCATION_ERROR })
     if (automatic) await finish(ctx)
+    else if (message?.stopReason === "stop" && finalText)
+      await askParent(
+        `Manual child stopped without an explicit handoff. Final response:\n\n${finalText}`,
+      )
     else await activity.waiting()
   })
   pi.on("session_shutdown", async () => {

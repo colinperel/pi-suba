@@ -389,7 +389,7 @@ export async function countSessionEntries(path: string): Promise<number> {
   return raw.split("\n").filter(Boolean).length
 }
 
-function assistantText(message: Message): string {
+export function assistantText(message: Message): string {
   const content = Array.isArray(message.content) ? message.content : []
   return content
     .filter(

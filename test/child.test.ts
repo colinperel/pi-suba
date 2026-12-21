@@ -114,6 +114,45 @@ describe.each(["0", "1"])("settled child outcomes (automatic=%s)", (automatic) =
     }
   }
 
+  it.runIf(automatic === "0")(
+    "relays only fresh final text once and stays available for guidance",
+    async () => {
+      vi.stubEnv("SUBA_ALLOW_DONE", "0")
+      const child = await setup([normalStop])
+      const answer = (text: string) =>
+        child.emit("message_end", {
+          message: {
+            ...normalStop.message,
+            content: [
+              { type: "thinking", thinking: "private" },
+              { type: "text", text },
+            ],
+          },
+        })
+      await child.emit("agent_settled")
+      await answer("  ")
+      await child.emit("agent_settled")
+      expect(await child.events()).toEqual([])
+      for (const text of ["First answer", "Updated answer"]) {
+        await child.emit("message_start", { message: { role: "user" } })
+        await child.emit("agent_start")
+        await answer(text)
+        await child.emit("agent_settled")
+        await child.emit("agent_settled")
+      }
+      const events = await child.events()
+      expect(events).toMatchObject(
+        ["First answer", "Updated answer"].map((text) => ({
+          type: "ask",
+          message: expect.stringContaining(text),
+        })),
+      )
+      expect(JSON.stringify(events)).not.toContain("private")
+      expect(child.shutdowns()).toBe(0)
+      expect((await child.activity()).state).toBe("waiting")
+    },
+  )
+
   it.each([
     {
       label: "visible provider error",
@@ -383,7 +422,11 @@ describe.each(["0", "1"])("Pi session settlement (automatic=%s)", (automatic) =>
         ])
       } else expect(seen).toEqual([])
       const events = await readEvents(artifactDir, 0)
-      if (outcome === "waiting") expect(events).toEqual([])
+      if (postTurnCompaction && automatic === "0")
+        expect(events).toMatchObject([
+          { type: "ask", message: expect.stringContaining("A completed turn.") },
+        ])
+      else if (outcome === "waiting") expect(events).toEqual([])
       else if (outcome === "failed") expect(events).toMatchObject([{ type: "failed", error }])
       else expect(events).toMatchObject([{ type: "completed" }])
       expect(shutdownHandler).toHaveBeenCalledTimes(outcome === "waiting" ? 0 : 1)
